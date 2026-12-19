@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../x/preview"
+sha256sum --quiet -c SHA256SUMS
+opts=()
+if (( EUID == 0 )); then opts=(-run-with user=libvirt-qemu); fi
+exec taskset -c 4-8 qemu-system-x86_64 -name tempori-x -accel kvm -cpu host -smp 2 -m 1024 -no-reboot -nodefaults -nic none -display none -serial stdio -monitor none -kernel bzImage -initrd initrd.gz -append 'console=ttyS0,115200 quiet panic=1 module.sig_enforce=1' "${opts[@]}"

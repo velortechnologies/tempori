@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+mode=$1
+case "$mode" in check|release) ;; *) exit 2;; esac
+umask 077
+dir=$(mktemp -d /work/tempori-build.XXXXXXXX)
+echo "Run directory: $dir"
+git rev-parse HEAD >"$dir/revision"
+git archive HEAD x ci | tar -xf - -C "$dir"
+cd "$dir"
+keys=/run/tempori-signing
+if [[ $mode == check ]]; then
+ keys=$(mktemp -d /work/tempori-testkeys.XXXXXXXX)
+ trap 'rm -rf -- "$keys"' EXIT
+ for k in modules mok; do
+  openssl req -new -x509 -newkey rsa:3072 -nodes -days 1 -subj "/CN=TEST ONLY $k" -keyout "$keys/$k.key" -out "$keys/$k.crt" 2>/dev/null
+ done
+else
+ test "$(stat -c '%u:%a' "$keys")" = "$(id -u):700"
+ test "$(findmnt -T "$keys" -no FSTYPE)" = tmpfs
+ exec 9>"$keys/lock"
+ flock -n 9
+ test "$(cat "$keys/revision")" = "$(cat "$dir/revision")"
+ cleanup_signers() {
+  rm -f -- "$keys/mok.key" "$keys/modules.key" "$keys/ready" "$keys/waiting"
+ }
+ trap cleanup_signers EXIT
+ for k in modules mok; do openssl x509 -in "$keys/$k.crt" -noout -checkend 14400; done
+fi
+cp "$keys/modules.crt" modules.crt
+docker build -q -t tempori-kbuild:26.04 - <ci/kernel.Dockerfile
+run=(docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -u "$(id -u):$(id -g)" -v "$dir:/build" -w /build)
+"${run[@]}" -v /work/tempori-inputs:/inputs:ro tempori-kbuild:26.04 bash ci/kernel-build
+if [[ $mode == release ]]; then
+ echo "Waiting for temporary release keys"
+ touch "$keys/waiting"
+ timeout 1200 bash -c 'until test -f "$1/ready"; do sleep 2; done' _ "$keys"
+ for k in modules mok; do
+  openssl x509 -in "$keys/$k.crt" -pubkey -noout >"$dir/$k.pub"
+  openssl pkey -in "$keys/$k.key" -passin pass: -pubout | cmp - "$dir/$k.pub"
+ done
+fi
+"${run[@]}" -v "$keys:/sign:ro" tempori-kbuild:26.04 bash ci/kernel-sign
+if [[ $mode == release ]]; then cleanup_signers; trap - EXIT; fi
+"${run[@]}" tempori-kbuild:26.04 bash ci/kernel-test
+if [[ $mode == release ]]; then bash ci/kernel-publish "$dir/debs"; fi

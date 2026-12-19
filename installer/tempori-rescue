@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+test -e /etc/tempori-installer
+umask 022
+openssl dgst -sha256 -verify /etc/image.pub -signature /rootfs.tar.zst.sig /rootfs.tar.zst
+r=$(mktemp -d /tmp/rescue.XXXXXX)
+mount -t tmpfs -o size=75% tmpfs "$r"
+cleanup() {
+ for d in dev/pts dev proc sys; do umount "$r/$d" 2>/dev/null || :; done
+ umount "$r" && rmdir "$r" || echo "Rescue mounts still in use: $r" >&2
+}
+trap cleanup EXIT
+/bin/gnu-tar --numeric-owner --zstd -xpf /rootfs.tar.zst -C "$r"
+for d in dev dev/pts proc sys; do
+ mkdir -p "$r/$d"
+ mount -o bind "/$d" "$r/$d"
+done
+cp /etc/resolv.conf "$r/etc/resolv.conf"
+mkdir -p "$r/run"
+cp /rescue-dhcp "$r/run/dhcp-hook"
+chmod 755 "$r/run/dhcp-hook"
+echo 'Tempori rescue in RAM. No target disks mounted. DHCP: udhcpc -n -q -i IFACE -s /run/dhcp-hook'
+export PS1='rescue # ' HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin
+chroot "$r" /bin/bash --noprofile --norc -i

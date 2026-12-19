@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+apt-get download linux-source-7.0.0=7.0.0-48.48 linux-modules-7.0.0-48-generic=7.0.0-48.48 busybox-static=1:1.37.0-7ubuntu1
+sha256sum -c sources.sha256
+for f in $(awk '{print $2}' sources.sha256); do dpkg-deb -x "$f" pkgs; done
+cp pkgs/boot/config-7.0.0-48-generic base
+mkdir linux
+tar -xf pkgs/usr/src/linux-source-7.0.0/linux-source-7.0.0.tar.bz2 --strip-components=1 -C linux

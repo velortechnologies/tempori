@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$(readlink -f "$0")")"
+case ${1:-preview} in
+ preview) exec bash run;;
+ install-manifest) exec ./vm manifest-demo auto "${2:-manifest}";;
+ boot-manifest) exec ./vm manifest-demo boot;;
+ install|boot|uefi) exec ./vm demo "$1";;
+ *) echo 'Usage: tempori [preview|install|boot|uefi|install-manifest|boot-manifest]'; exit 2;;
+esac

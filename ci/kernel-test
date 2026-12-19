@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+cd /build/x
+sed 's/taskset -c 4-8 //;s/-accel kvm -cpu host/-accel tcg -cpu max/;s/foreground 100/foreground 240/' smoke >smoke-ci
+bash smoke-ci modules
+mkdir -p /build/init/{bin,dev,sys,proc}
+cp /arm/usr/bin/busybox /build/init/bin/
+cd /build/init
+ln -s busybox bin/sh
+cat >init <<'INIT'
+#!/bin/sh
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+test "$(cat /sys/kernel/realtime)" = 1 && echo ARM_RT_PASS
+poweroff -f
+INIT
+chmod +x init
+find . -print0 | cpio --null -o -H newc --owner=0:0 | gzip -1 >/build/arm.gz
+timeout 180 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 1024 -smp 2 -nographic -no-reboot -kernel /build/work/arm-n2-tracing/arch/arm64/boot/Image -initrd /build/arm.gz -append 'console=ttyAMA0 panic=1 module.sig_enforce=1' </dev/null >/build/arm.log
+grep ARM_RT_PASS /build/arm.log

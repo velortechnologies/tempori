@@ -1,0 +1,47 @@
+#!/bin/bash
+set -eu
+mkdir -p etc/netplan boot/firmware dev sys proc run var/log var/lib/apt/lists/partial etc/ssh/sshd_config.d
+mkdir -p tmp; chmod 1777 tmp
+printf 'tempori\n' >etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 tempori\n::1 localhost\n' >etc/hosts
+printf 'PARTUUID=%s-02 / ext4 defaults 0 1\nPARTUUID=%s-01 /boot/firmware vfat umask=0077 0 2\n' "$1" "$1" >etc/fstab
+cat >etc/netplan/10-lan.yaml <<'YAML'
+network:
+  version: 2
+  ethernets:
+    lan:
+      match:
+        name: "e*"
+      dhcp4: true
+      optional: true
+YAML
+chmod 600 etc/netplan/10-lan.yaml
+printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' >etc/ssh/sshd_config.d/00-tempori-keys.conf
+install -m755 /build/ci/pi/{firstboot,netinstall} usr/local/libexec/
+cat >etc/systemd/system/tempori-firstboot.service <<'UNIT'
+[Unit]
+Description=Tempori SSH provisioning
+RequiresMountsFor=/boot/firmware
+Before=ssh.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/firstboot
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat >etc/systemd/system/tempori-netinstall.service <<'UNIT'
+[Unit]
+Description=Tempori ARM64 Netinstall
+ConditionPathExists=!/var/lib/tempori-installed
+After=network.target tempori-firstboot.service
+[Service]
+Type=oneshot
+TimeoutStartSec=30min
+ExecStart=/usr/local/libexec/netinstall
+[Install]
+WantedBy=multi-user.target
+UNIT
+export SYSTEMCTL_SKIP_SYSV=1
+systemctl --root="$PWD" enable tempori-firstboot tempori-netinstall systemd-networkd systemd-resolved ssh cron chrony
+systemctl --root="$PWD" disable systemd-networkd-wait-online.service nvmf-autoconnect.service

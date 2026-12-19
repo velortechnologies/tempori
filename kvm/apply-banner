@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eo pipefail
+cd "$(dirname "$0")/../work"
+qemu-img info "$1.qcow2" >/dev/null
+timeout --foreground 15 qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 1024 -nodefaults -display none -serial stdio -monitor none -no-reboot -nic none -drive file="$1.qcow2",if=virtio,format=qcow2 -kernel bzImage -initrd banner.img -append 'console=ttyS0 quiet panic=1 rdinit=/branding/update' </dev/null | grep BANNER_UPDATED

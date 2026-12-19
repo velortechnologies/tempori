@@ -1,0 +1,16 @@
+#!/bin/bash
+# Rebuild host executables for the machine that will consume the headers.
+set -euo pipefail
+h=$(realpath "$1")
+ssl=$(realpath "$2")/usr
+src=$(realpath linux)
+cd "$h"
+cc(){ aarch64-linux-gnu-gcc -O2 -std=gnu11 -I"$src/scripts/include" "$@"; }
+cc -o scripts/basic/fixdep scripts/basic/fixdep.c
+cc -Iscripts/mod -o scripts/mod/modpost scripts/mod/{modpost,file2alias,sumversion,symsearch}.c
+cc -I"$src/include" -o scripts/asn1_compiler scripts/asn1_compiler.c
+cc -o scripts/kallsyms scripts/kallsyms.c
+cc -I"$ssl/include/aarch64-linux-gnu" -I"$ssl/include" -o scripts/sign-file scripts/sign-file.c -L"$ssl/lib/aarch64-linux-gnu" -Wl,-rpath-link,"$ssl/lib/aarch64-linux-gnu" -lcrypto
+for tool in tracepoint-update sorttable;do
+ cc -I"$src/tools/include" -I"$src/tools/arch/arm64/include" -o scripts/$tool scripts/$tool.c scripts/elf-parse.c -lpthread
+done

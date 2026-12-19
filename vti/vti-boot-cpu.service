@@ -1,0 +1,12 @@
+[Unit]
+Description=Complete vti boot CPU isolation
+ConditionKernelCommandLine=|vti.boot_cpu=1
+ConditionKernelCommandLine=|vtrt.boot_cpu=1
+ConditionVirtualization=!container
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/vti cpu reconcile
+RemainAfterExit=yes

@@ -1,0 +1,139 @@
+#!/bin/sh
+set -eu
+test -e /etc/tempori-installer
+IFS= read -r credential || credential=
+exec </dev/null
+disk=$1 host=$2 zone=$3 image=$4 mode=$5
+size=$6; shift 6
+case "$size" in "") spec=;; *[!0-9]*) exit 2;; *) spec="size=${size}MiB,";; esac
+exec 3>&1
+exec >/run/install.log 2>&1
+step() {
+  printf '\r\033[K  \033[36m' >&3
+  n=0
+  while [ "$n" -lt 8 ]; do
+    if [ "$n" -lt "$1" ]; then printf '━━' >&3; else printf '\033[2;37m──' >&3; fi
+    n=$((n+1))
+  done
+  printf '\033[0m  %s/8   %s' "$1" "$2" >&3
+}
+umask 022
+generic=no
+for package in "$@"; do
+ case "$package" in linux-generic|linux-image-generic) generic=yes;; esac
+done
+if [ "$generic" = no ]; then set -- linux-tempori "$@"; fi
+set -- velor-vti "$@"
+step 0 'Fetching kernel and VTI from APT before disk changes'
+stage=/run/apt-stage
+mkdir -p "$stage"
+mount -t tmpfs -o size=75% tmpfs "$stage"
+cleanup_stage() {
+ umount "$stage/dev" 2>/dev/null || :
+ umount "$stage"
+}
+trap cleanup_stage EXIT
+/bin/gnu-tar --numeric-owner --zstd -xpf "$image" -C "$stage"
+test ! -e "$stage/opt/tempori-debs"
+mkdir -p "$stage/dev"
+mount -o bind /dev "$stage/dev"
+cp /etc/resolv.conf "$stage/etc/resolv.conf"
+export DEBIAN_FRONTEND=noninteractive
+chroot "$stage" apt-get update -o APT::Update::Error-Mode=any
+chroot "$stage" apt-get -y --no-remove --download-only --no-install-recommends install "$@"
+step 0 'Partitioning disk'
+target=/target
+mkdir -p "$target"
+trap 'if [ -n "$stage" ]; then cleanup_stage; fi; sync; for p in run sys proc dev boot/efi .; do umount "$target/$p" 2>/dev/null || :; done' EXIT
+case "$disk" in *[0-9]) prefix=${disk}p;; *) prefix=$disk;; esac
+esp=${prefix}2
+root=${prefix}3
+echo "Installing on $disk (GPT / EFI + BIOS / ext4)"
+sfdisk --lock --wipe always --wipe-partitions always "$disk" <<PART
+label: gpt
+size=1MiB,type=21686148-6449-6E6F-744E-656564454649
+size=512MiB,type=U
+${spec}type=L
+PART
+udevadm settle
+test -b "$esp" && test -b "$root"
+step 1 'Creating filesystems'
+mkfs.vfat -F32 "$esp"
+mkfs.ext4 -q "$root"
+mount -t ext4 "$root" "$target"
+step 2 'Extracting Ubuntu base'
+/bin/gnu-tar --numeric-owner --zstd -xpf "$image" -C "$target"
+step 3 'Configuring system and network'
+cd "$target" 
+mkdir -p dev proc sys run boot/efi root/.ssh
+mount -t vfat "$esp" boot/efi
+for p in dev proc sys run; do mount -o bind "/$p" "$p"; done
+id=$(/bin/util-blkid -s UUID -o value "$root")
+fat=$(/bin/util-blkid -s UUID -o value "$esp")
+test -n "$id" && test -n "$fat"
+printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$id" "$fat" >etc/fstab
+echo "$host" >etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost\n' "$host" >etc/hosts
+ln -sf "/usr/share/zoneinfo/$zone" etc/localtime
+echo "$zone" >etc/timezone
+cp /run/check/etc/netplan/01-tempori.yaml etc/netplan/
+chmod 600 etc/netplan/01-tempori.yaml
+chmod 700 root/.ssh
+cp /run/keys root/.ssh/authorized_keys
+chmod 600 root/.ssh/authorized_keys
+if [ -n "$credential" ]; then
+ opt=
+ [ "$mode" != hash ] || opt=-e
+ printf '%s\n' "$credential" | chroot . chpasswd $opt
+else
+ chroot . passwd -l root
+fi
+unset credential
+step 4 'Installing downloaded kernel and VTI'
+cp -a "$stage/var/lib/apt/lists/." var/lib/apt/lists/
+cp -a "$stage/var/cache/apt/archives/." var/cache/apt/archives/
+cleanup_stage
+stage=
+printf '#!/bin/sh\nexit 101\n' >usr/sbin/policy-rc.d
+chmod 755 usr/sbin/policy-rc.d
+chroot . apt-get -y --no-remove --no-download --no-install-recommends install "$@"
+rm usr/sbin/policy-rc.d
+chroot . apt-get clean
+test -x usr/bin/vti
+if [ "$generic" = no ]; then
+ test -s boot/vmlinuz-*-tempori-rt*
+ test -s boot/initrd.img-*-tempori-rt*
+ chroot . /bin/sh -ec 'test -s /lib/modules/*-tempori-rt*/build/Makefile'
+fi
+step 4 'Generating SSH host keys'
+chroot . ssh-keygen -A
+if [ "$generic" = yes ]; then
+ for f in boot/*-tempori-rt* usr/lib/modules/*-tempori-rt*; do test ! -e "$f"; done
+ for f in boot/vmlinuz-*-generic; do
+  test -s "$f"
+  test -s "boot/initrd.img-${f#boot/vmlinuz-}"
+ done
+fi
+sh /tempori-defaults "$target"
+ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf
+step 5 'Installing BIOS bootloader'
+chroot . grub-install --target=i386-pc "$disk"
+step 6 'Installing UEFI bootloader'
+chroot . grub-install --target=x86_64-efi --efi-directory=/boot/efi --no-nvram --removable
+cat >etc/default/grub <<GRUB
+GRUB_TIMEOUT=1
+GRUB_DISTRIBUTOR=Tempori
+GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200"
+GRUB_DISABLE_OS_PROBER=true
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200"
+GRUB
+step 7 'Writing boot menu and syncing'
+mkdir -p etc/default/grub.d
+cp /65-tempori-generic.cfg etc/default/grub.d/
+chroot . update-grub
+cd /
+sync
+
+step 8 'Ready'
+printf '\n' >&3

@@ -1,0 +1,31 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../work"
+name=$1; mode=$2
+[[ $name =~ ^[a-zA-Z0-9_-]+$ ]]
+if [[ ! -e $name.qcow2 ]]; then
+ qemu-img create -f qcow2 "$name.qcow2" 8G
+
+ chmod 600 "$name.qcow2"
+fi
+test -f "$name.qcow2"
+args=()
+media=()
+case $mode in
+install|auto)
+ cmd='console=ttyS0,115200 quiet tempori.media panic=1 module.sig_enforce=1'
+ if [[ $mode == auto ]]; then
+  umask 077
+  cmd+=" tempori.manifest=file:///manifest.json"
+  (cd "$3"; echo manifest.json | cpio -o -H newc) >"$name.extra"
+  cat "$name.extra" boot.zst >"$name.initrd"
+  chmod 600 "$name.initrd"
+  initrd="$name.initrd"
+ else initrd=boot.zst; fi
+ media=(-drive file=media.raw,if=virtio,format=raw,readonly=on)
+ args=(-kernel bzImage -initrd "$initrd" -append "$cmd");;
+uefi) args=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd);;
+boot);;
+*) exit 2;;
+esac
+exec taskset -c 4-8 qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 2048 -nodefaults -display none -serial stdio -monitor none -no-reboot -nic user,model=virtio-net-pci -drive file="$name.qcow2",if=virtio,format=qcow2 "${args[@]}" "${media[@]}"

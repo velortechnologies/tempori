@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+case ${1:-$(dpkg --print-architecture)} in
+    amd64) arch=amd64; triple=x86_64-unknown-linux-gnu ;;
+    arm64) arch=arm64; triple=aarch64-unknown-linux-gnu ;;
+    *) echo "usage: $0 [amd64|arm64]" >&2; exit 2 ;;
+esac
+"${VTI_CARGO:-cargo}" build --locked --release --target "$triple" --target-dir target
+bin=target/$triple/release/vti
+version=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
+glibc=$(readelf --version-info "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1)
+stage=$(mktemp -d)
+compat=$(mktemp -d)
+trap 'rm -rf "$stage" "$compat"' EXIT
+chmod 755 "$stage"
+install -Dm755 "$bin" "$stage/usr/bin/vti"
+install -Dm644 README.md "$stage/usr/share/doc/velor-vti/README.md"
+install -Dm644 vti-boot-cpu.service "$stage/usr/lib/systemd/system/vti-boot-cpu.service"
+mkdir -p "$stage/usr/lib/systemd/system/multi-user.target.wants"
+ln -s ../vti-boot-cpu.service "$stage/usr/lib/systemd/system/multi-user.target.wants/"
+mkdir -m755 "$stage/DEBIAN"
+cat >"$stage/DEBIAN/control" <<CONTROL
+Package: velor-vti
+Provides: vti (= $version)
+Conflicts: vti
+Replaces: vti
+Version: $version
+Architecture: $arch
+Maintainer: Velor Technologies LLC <vti@localhost>
+Section: admin
+Priority: optional
+Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
+Suggests: grub2-common
+Description: Velor Tempori Interface
+ Inspect CPU topology, configure GRUB isolation or generate kernel
+ arguments for other boot loaders without changing system settings.
+CONTROL
+dpkg-deb --root-owner-group -Zxz --build "$stage" "target/velor-vti_${version}_$arch.deb"
+
+# Upgrade existing installations and keep old scripts working.
+chmod 755 "$compat"
+mkdir -p "$compat/DEBIAN" "$compat/usr/bin"
+ln -s vti "$compat/usr/bin/vtrt"
+cat >"$compat/DEBIAN/control" <<CONTROL
+Package: vtrt
+Version: $version
+Architecture: $arch
+Maintainer: Velor Technologies LLC <vti@localhost>
+Section: oldlibs
+Priority: optional
+Depends: velor-vti (>= $version)
+Description: transitional package for Velor Tempori Interface
+ Provides the legacy vtrt command. Use vti for new installations.
+CONTROL
+dpkg-deb --root-owner-group -Zxz --build "$compat" "target/vtrt_${version}_$arch.deb"

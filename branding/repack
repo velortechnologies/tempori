@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eo pipefail
+sudo sh branding/apply work/base
+b="$PWD/work/base"
+export b
+tail -1 make-base | sudo bash -o pipefail -c "b=$b; source /dev/stdin"
+bash pack
+cat work/image.cpio work/tools.zst >work/install.img
+find branding | cpio -o -H newc --owner=0:0 >work/banner.cpio
+cat work/banner.cpio work/tools.zst >work/banner.img

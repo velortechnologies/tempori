@@ -1,0 +1,15 @@
+git:
+  url: __REPOSITORY_URL__
+  branch: main
+secret: null
+commands:
+  build: |
+    set +x
+    bash ci/kernel-job check
+  test: null
+  release: null
+on:
+  success: null
+  fail: null
+timeout: 14400
+enabled: true

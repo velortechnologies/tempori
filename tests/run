@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Real boots only. All writable disks and credentials are disposable."""
+
+from pathlib import Path
+import os, time, sys, tempfile, subprocess as sp, json, select, secrets, hashlib, argparse
+
+repo = Path(__file__).resolve().parents[1]
+work = repo / "work"
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--online", action="store_true", help="also install linux-generic from Ubuntu"
+)
+parser.add_argument("--cold", type=int, default=3)
+parser.add_argument("--iso", type=Path)
+args = parser.parse_args()
+if args.iso:
+    args.iso = args.iso.resolve(strict=True)
+iso_efi = False
+os.sched_setaffinity(0, range(4, 9))
+os.umask(0o077)
+report = {"cpu": sorted(os.sched_getaffinity(0)), "cases": [], "sha256": {}}
+results = Path(tempfile.mkdtemp(prefix="results-", dir=work))
+print(results, flush=True)
+
+
+def record():
+    (results / "report.json").write_text(json.dumps(report, indent=2))
+
+
+def case(name, fn, *params):
+    start = time.monotonic()
+    row = {"id": name, "status": "FAIL"}
+    report["cases"].append(row)
+    try:
+        fn(*params)
+        row["status"] = "PASS"
+    finally:
+        row["seconds"] = round(time.monotonic() - start, 2)
+        print(row, flush=True)
+        record()
+
+
+def need(value, msg):
+    if not value:
+        raise RuntimeError(msg)
+
+
+class VM:
+    def __init__(self, mode, manifest=None, offline=False, ram_mb=2048):
+        self.buf = b""
+        self.history = b""
+        opts = [
+            "qemu-system-x86_64",
+            "-accel",
+            "kvm",
+            "-cpu",
+            "host",
+            "-smp",
+            "4",
+            "-m",
+            str(ram_mb),
+            "-nodefaults",
+            "-display",
+            "none",
+            "-serial",
+            "stdio",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-nic",
+            "none" if offline else "user,model=virtio-net-pci",
+            "-drive",
+            "file=disk,if=virtio,format=qcow2",
+        ]
+        if mode == "install" and args.iso:
+            opts += ["-cdrom", str(args.iso), "-boot", "order=d"]
+            if iso_efi:
+                opts += ["-drive","if=pflash,readonly=on,format=raw,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                         "-drive","if=pflash,snapshot=on,format=raw,file=/usr/share/OVMF/OVMF_VARS_4M.fd"]
+        elif mode == "install":
+            init = work / "boot.zst"
+            cmd = (
+                "console=ttyS0,115200 quiet panic=1 module.sig_enforce=1 tempori.media"
+            )
+            if manifest is not None:
+                Path("manifest.json").write_text(json.dumps(manifest))
+                with open("ram", "wb") as out:
+                    sp.run(
+                        ["cpio", "-o", "--quiet", "-H", "newc"],
+                        input=b"manifest.json\n",
+                        stdout=out,
+                        check=True,
+                    )
+                    out.write(init.read_bytes())
+                init = "ram"
+                cmd += " tempori.manifest=file:///manifest.json"
+            opts += [
+                "-kernel",
+                str(work / "bzImage"),
+                "-initrd",
+                str(init),
+                "-append",
+                cmd,
+                "-drive",
+                f"file={work}/media.raw,if=virtio,format=raw,readonly=on",
+            ]
+        elif mode == "uefi":
+            opts += [
+                "-drive",
+                "if=pflash,readonly=on,format=raw,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                "-drive",
+                "if=pflash,snapshot=on,format=raw,file=/usr/share/OVMF/OVMF_VARS_4M.fd",
+            ]
+        self.p = sp.Popen(opts, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
+
+        if mode == "install" and args.iso:
+            try:
+                self.expect("Serial console", "\x1b[B\r", timeout=40)
+            except Exception:
+                self.p.kill()
+                self.p.wait()
+                print(self.history[-300:])
+                raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, typ, *rest):
+        try:
+            if typ is None:
+                self.p.communicate(timeout=130)
+                need(self.p.returncode == 0, "QEMU exit")
+        finally:
+            if self.p.poll() is None:
+                self.p.kill()
+                self.p.wait()
+            if typ:
+                print(self.history[-450:].replace(password.encode(), b"***"))
+
+    def expect(self, token, reply=None, timeout=60):
+        end = time.monotonic() + timeout
+        while token.encode() not in self.buf:
+            need(
+                select.select([self.p.stdout], [], [], max(0, end - time.monotonic()))[
+                    0
+                ],
+                "timeout: " + token,
+            )
+            data = os.read(self.p.stdout.fileno(), 8192)
+            need(data, "unexpected exit waiting for " + token)
+            if token == "TEMPORI INSTALL COMPLETE" and b"installation failed" in self.history[-32:] + data:
+                self.p.stdin.write(b"tail -20 /run/install.log; echo LOG_''END\n")
+                self.p.stdin.flush()
+                self.expect("LOG_END", timeout=10)
+                print(self.history[-2400:].replace(password.encode(), b"***").decode(errors="replace"))
+                raise RuntimeError("guest installation failed")
+            self.buf += data
+            self.history += data
+            need(
+                b"Kernel panic" not in self.history
+                and b"unpacking failed" not in self.history,
+                "boot failure",
+            )
+        self.buf = self.buf.split(token.encode(), 1)[1]
+        if reply is not None:
+            self.p.stdin.write((reply + "\n").encode())
+            self.p.stdin.flush()
+
+
+def disk():
+    sp.run(["qemu-img", "create", "-q", "-f", "qcow2", "disk", "8G"], check=True)
+
+
+def cold():
+    with VM("install") as v:
+        v.expect("mounted read-only")
+        v.expect("/ #", "exit")
+
+
+def rescue(offline):
+    with VM("install", offline=offline) as v:
+        v.expect("/ #", "tempori-rescue")
+        v.expect("Verified OK")
+        v.expect("rescue # ", "for c in vi sgdisk parted smartctl nvme cryptsetup lvm mdadm ip ss ping arping tracepath udhcpc dig traceroute tcpdump nc ethtool; do command -v $c || exit 1; done; echo TOOLS_''OK")
+        v.expect("TOOLS_OK", "test -e /dev/mapper/control && test -e /proc/mdstat && vi --version >/dev/null && echo MD_''OK", timeout=10)
+        v.expect("MD_OK", timeout=10)
+        if not offline:
+            v.p.stdin.write(b"udhcpc -n -q -i $(ls /sys/class/net | grep -v '^lo$' | head -1) -s /run/dhcp-hook && ip route | grep default && echo DHCP_''OK\n")
+            v.p.stdin.flush()
+            v.expect("DHCP_OK", timeout=12)
+        v.p.stdin.write(b"exit\n")
+        v.p.stdin.flush()
+        v.expect("/ #", "exit")
+    unchanged()
+
+
+def credentials(v):
+    v.expect("/ #", "tempori-install")
+    v.expect("disk number:", "1")
+    v.expect("[all]:", "99G")
+    v.expect("[all]:", "4gb")
+    v.expect("Hostname", "qa-manual")
+    v.expect("Root password:", "")
+    v.expect("Root password:", password)
+    v.expect("Repeat password:", password + "x")
+    v.expect("Root password:", password)
+    v.expect("Repeat password:", password)
+    v.expect("Rootfs: 4096 MiB")
+    v.expect("Enter to abort:", "yes")
+
+
+def manual(cancel):
+    with VM("install") as v:
+        credentials(v)
+        v.expect("Enter to abort:", "" if cancel else "YES")
+        v.expect("Disk unchanged." if cancel else "TEMPORI INSTALL COMPLETE", timeout=900)
+        v.expect("/ #", "exit")
+    if cancel:
+        unchanged()
+
+
+def unchanged():
+    blocks = json.loads(sp.check_output(["qemu-img", "map", "--output=json", "disk"]))
+    need(all(b["zero"] for b in blocks), "unexpected disk write")
+
+
+def auto(bad=False, generic=False, offline=False):
+    m = {
+        "version": 1,
+        "hostname": "qa-auto",
+        "disk": {"device": "/dev/vda", "wipe": not bad},
+        "root": {
+            "password": password,
+            "authorized_keys": [Path("id.pub").read_text().strip()],
+        },
+        "reboot": True,
+    }
+    if generic:
+        m["packages"] = ["linux-generic"]
+    with VM("install", m, offline=offline, ram_mb=3072 if generic else 2048) as v:
+        if offline:
+            v.expect("Fetching kernel and VTI")
+            v.expect("installation failed", timeout=180)
+            v.expect("/ #", "exit")
+        elif bad:
+            v.expect("wipe:true required")
+            v.expect("/ #", "exit")
+        else:
+            v.expect("TEMPORI INSTALL COMPLETE", timeout=900)
+    if bad or offline:
+        unchanged()
+
+
+def boot(mode, kind):
+    with VM(mode) as v:
+        v.expect("VELOR  /")
+        v.expect("PREEMPT:")
+        v.expect("login:", "root")
+        v.expect("Password:", password)
+        v.expect("root@qa-" + ("manual" if kind == "manual" else "auto"))
+        checks = [
+            'test "$(findmnt -no FSTYPE /)" = ext4',
+            'test "$(systemctl get-default)" = multi-user.target',
+            "dpkg-query -W velor-vti",
+            "vi --version >/dev/null",
+            'test ! -e /opt/tempori-debs && test ! -e /usr/bin/vtrt',
+            "/usr/bin/vti cpu list >/dev/null",
+            "systemctl is-active --quiet ssh",
+            "systemctl is-active --quiet cron",
+            "ip -4 addr show scope global | grep -q inet",
+            'test -z "$(systemctl --failed --no-legend)"',
+            "test -d /sys/firmware/efi"
+            if mode == "uefi"
+            else "test ! -d /sys/firmware/efi",
+            'test "$(cat /sys/block/vda/vda3/size)" = '
+            + ("8388608" if kind == "manual" else "15722496"),
+        ]
+        if kind != "manual":
+            checks += ["test -s /root/.ssh/authorized_keys"]
+        if kind == "generic":
+            checks += [
+                "uname -r | grep -q generic",
+                "! dpkg -s linux-tempori >/dev/null 2>&1",
+                "! grep -q tempori-rt /boot/grub/grub.cfg",
+                "! ls /lib/modules | grep -q tempori-rt",
+            ]
+        else:
+            checks += [
+                'test "$(cat /sys/kernel/realtime)" = 1',
+                'dpkg -s linux-tempori linux-image-$(uname -r) linux-headers-$(uname -r) >/dev/null',
+                'test -s /lib/modules/$(uname -r)/build/Makefile',
+                "uname -r | grep -q tempori-rt",
+            ]
+        for n, check in enumerate(checks):
+            v.p.stdin.write((check + " && echo OK_" + str(n) + "_''PASS\n").encode())
+            v.p.stdin.flush()
+            v.expect(f"OK_{n}_PASS", timeout=10)
+        v.p.stdin.write(b"exec systemctl poweroff\n")
+        v.p.stdin.flush()
+
+
+def suite():
+    global iso_efi
+    if args.iso:
+        with args.iso.open("rb") as f:
+            report["sha256"][args.iso.name] = hashlib.file_digest(f,"sha256").hexdigest()
+        disk()
+        case("ISO-BIOS-RESCUE", rescue, True)
+        iso_efi = True
+        case("ISO-UEFI-RESCUE", rescue, False)
+        case("ISO-INSTALL", manual, False)
+        case("ISO-TARGET-UEFI", boot, "uefi", "manual")
+        case("ISO-TARGET-BIOS", boot, "bios", "manual")
+        report["complete"] = True
+        record()
+        return
+    need(args.cold > 0, "cold count")
+    for f in ("bzImage", "boot.zst", "media.raw"):
+        with (work / f).open("rb") as src:
+            report["sha256"][f] = hashlib.file_digest(src, "sha256").hexdigest()
+    disk()
+    for i in range(args.cold):
+        case(f"COLD-{i + 1}", cold)
+    case("RESCUE-OFFLINE", rescue, True)
+    case("RESCUE-DHCP", rescue, False)
+    case("CANCEL", manual, True)
+    case("DENY", auto, True)
+    case("NO-NET-DISK-UNCHANGED", auto, False, False, True)
+    case("MANUAL", manual, False)
+    case("UEFI", boot, "uefi", "manual")
+    Path("disk").rename("manual.disk")
+    disk()
+    case("MANIFEST", auto)
+    case("BIOS", boot, "bios", "auto")
+    if args.online:
+        Path("disk").rename("auto.disk")
+        disk()
+        case("GENERIC", auto, False, True)
+        case("GENERIC-BOOT", boot, "bios", "generic")
+    else:
+        report["cases"].append({"id": "GENERIC profile", "status": "SKIP"})
+    report["complete"] = True
+    record()
+
+
+password = secrets.token_urlsafe(24)
+with tempfile.TemporaryDirectory(dir=work) as tmp:
+    os.chdir(tmp)
+    sp.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "id"], check=True)
+    suite()

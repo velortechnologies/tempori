@@ -1,0 +1,93 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+# Arguments: arch object-tree modules-stage prepared-headers image output-dir [PE certificate]
+arch=$1 obj=$2 stage=$3 headers=$4 image=$5 output=$6
+rel=$(cat "$headers/include/config/kernel.release")
+[[ "$rel" =~ ^[0-9.]+-[0-9]+-tempori-rt[0-9]+$ ]]
+version=$(echo "$rel" |sed -E 's/-tempori-rt/+tempori.rt/').1
+cmp "$headers/.config" "$obj/.config"
+cmp "$headers/Module.symvers" "$obj/Module.symvers"
+./tracing-config check "$obj/.config"
+grep -qx CONFIG_PREEMPT_RT=y "$obj/.config"
+case "$arch" in
+amd64) grep -qx CONFIG_X86_64=y "$obj/.config"; sbverify --cert "$7" "$image"; initrd=Yes; extra=', initramfs-tools'; hdeps=', libelf1t64, libzstd1, zlib1g';;
+arm64) grep -qx CONFIG_ARM64=y "$obj/.config"; cmp "$image" "$obj/arch/arm64/boot/Image"; initrd=No; extra=''; hdeps='';;
+*) exit 2;;
+esac
+mkdir -p "$output"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+img=$tmp/img hdr=$tmp/hdr meta=$tmp/meta
+im=linux-image-$rel hd=linux-headers-$rel
+mod=usr/lib/modules/$rel
+install -Dm644 "$image" "$img/boot/vmlinuz-$rel"
+install -m644 "$obj/.config" "$img/boot/config-$rel"
+install -m600 "$obj/System.map" "$img/boot/System.map-$rel"
+if [[ $arch == arm64 ]];then
+ while IFS= read -r dt; do
+  install -Dm644 "$obj/arch/arm64/boot/dts/$dt" "$img/usr/lib/linux-image-$rel/$dt"
+ done < "$(dirname "$0")/arm64-dtbs"
+fi
+mkdir -p "$img/$mod" "$hdr/$mod" "$hdr/usr/src" "$meta"
+src="$stage/lib/modules/$rel"
+cp -a "$src"/{kernel,modules.order,modules.builtin,modules.builtin.modinfo} "$img/$mod/"
+cp -a "$headers" "$hdr/usr/src/$hd"
+ln -s "/usr/src/$hd" "$hdr/$mod/build"
+chmod -R u+rwX,go+rX,go-w "$hdr" "$img/usr"
+python3 - "$arch" "$hdr/usr/src" "$img" <<'PY'
+import os,sys,pathlib
+for root in sys.argv[2:]:
+ for p in pathlib.Path(root).rglob('*'):
+  if p.is_symlink():
+   if os.path.isabs(os.readlink(p)) or not p.resolve().is_relative_to(root):raise ValueError(p)
+  elif p.is_file():
+   if p.suffix in ('.pem','.key','.p12'):raise ValueError(p)
+   with p.open('rb') as f:h=f.read(20)
+   if h[:4]==b'\x7fELF' and int.from_bytes(h[18:20],'little')!={'amd64':62,'arm64':183}[sys.argv[1]]:raise ValueError(p)
+PY
+control(){
+ mkdir -p "$1/DEBIAN"
+ cat >"$1/DEBIAN/control" <<EOF
+Package: $2
+Version: $version
+Architecture: $arch
+Section: kernel
+Priority: optional
+Maintainer: Velor Technologies LLC <tempori@localhost>
+Installed-Size: $(du -sk --apparent-size "$1"|cut -f1)
+Depends: $3
+Description: $4
+EOF
+}
+control "$img" "$im" "kmod, debianutils$extra" "Tempori X PREEMPT_RT kernel and modules ($arch)"
+control "$hdr" "$hd" "make, gcc, binutils, libc6, libssl3t64$hdeps" "Tempori X external module build headers for $rel"
+control "$meta" linux-tempori "$im (= $version), $hd (= $version)" 'Tempori X RT kernel and headers (metapackage)'
+for phase in preinst postinst prerm postrm; do
+ cat >"$img/DEBIAN/$phase" <<EOF
+#!/bin/sh
+set -e
+export DEB_MAINT_PARAMS="\$*" INITRD=$initrd
+rel='$rel'
+phase='$phase'
+EOF
+ cat >>"$img/DEBIAN/$phase" <<'EOF'
+if [ "$phase:$1" = prerm:remove ] && [ "$(uname -r)" = "$rel" ]; then
+ echo "Boot another kernel before removing $rel" >&2
+ exit 1
+fi
+if [ "$phase:$1" = postinst:configure ]; then depmod -a "$rel"; fi
+for dir in /etc/kernel /usr/share/kernel; do
+ if [ -d "$dir/$phase.d" ]; then
+  run-parts --exit-on-error --arg="$rel" --arg="/boot/vmlinuz-$rel" "$dir/$phase.d"
+ fi
+done
+EOF
+ chmod 755 "$img/DEBIAN/$phase"
+ sh -n "$img/DEBIAN/$phase"
+done
+for dir in "$img" "$hdr" "$meta";do
+ (cd "$dir"; find usr boot -type f -print0 2>/dev/null || true) >"$tmp/list"
+ (cd "$dir"; LC_ALL=C sort -z "$tmp/list"|xargs -0r md5sum >DEBIAN/md5sums)
+ dpkg-deb --root-owner-group -Zzstd -z8 -b "$dir" "$output/"
+done

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Run only inside a fresh, disposable Ubuntu container, without host mounts except source/output.
+set -euo pipefail
+test -e /.dockerenv && test "$PWD" = /src
+export DEBIAN_FRONTEND=noninteractive
+mkdir -p /tmp/build; cd /tmp/build
+cp -r /src/branding /src/installer .
+mkdir work
+rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/{docker-apt-speedup,excludes}
+bash /src/make-base --container
+cp work/{boot-kernel.deb,rootfs.tar.zst} /out/

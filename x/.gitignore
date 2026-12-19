@@ -1,0 +1,14 @@
+*.deb
+*.log
+/test.*
+/pkgs/
+/linux/
+/out/
+/stage/
+/base
+/stage-raw/
+/stage-unsigned/
+
+/preview/*
+!/preview/pack
+/install-line

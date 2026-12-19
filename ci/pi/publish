@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+exec 8>/work/tempori-pi.release.lock
+flock -n 8
+p=/run/tempori-pi-publish
+test "$(findmnt -T "$p" -no FSTYPE)" = tmpfs
+test "$(stat -c '%u:%a' "$p")" = "$(id -u):700"
+test "$(cat "$p/revision")" = "$(git rev-parse HEAD)"
+src=$(cat "$p/source")
+[[ $src =~ ^/work/tx-card\.[a-zA-Z0-9]{8}$ ]]
+test -e "$src/guest-2"
+cd "$src/out"
+fpr=5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1
+gpg --batch --status-fd 1 --verify SHA256SUMS.sig SHA256SUMS | grep "VALIDSIG $fpr "
+sha256sum -c SHA256SUMS
+name=tempori-x-0.1-arm64-pi4.img.zst
+grep -q "  $name$" SHA256SUMS
+test "$(sha256sum "$name" | cut -d' ' -f1)" = "$(cat "$p/digest")"
+base=https://pub.velor.is/tempori/x/0.1/arm64
+export name base
+curl -fsSL https://raw.githubusercontent.com/raspberrypi/rpi-imager/926e660594de3ad94a83a1ff30ce33b3d0f5673c/doc/json-schema/os-list-schema.json -o schema.json
+echo "a4431130deda2cd1136120aee35815415d6c060ae22b098c4b05cc27c6860d00  schema.json" | sha256sum -c -
+python3 - <<'PY'
+import os,json,hashlib,subprocess,datetime
+f=os.environ["name"]
+with open(f,"rb") as h:
+ digest=hashlib.file_digest(h,"sha256").hexdigest()
+
+subprocess.run(["zstd","-tq",f],check=True)
+d=hashlib.sha256()
+size=0
+with subprocess.Popen(["zstd","-dc",f],stdout=subprocess.PIPE) as z:
+ for data in iter(lambda:z.stdout.read(1048576),b''):
+  size+=len(data);d.update(data)
+ if z.wait()!=0: raise SystemExit(1)
+assert d.hexdigest()==open("../raw.sha").read().split()[0]
+entry=dict(icon="https://velortechnologies.com/logo.png",name="Tempori X 0.1 ARM64 (Pi 4 preview)",description="PREEMPT_RT Netinstall. Wired DHCP and Internet required. Put authorized_keys on TEMPBOOT before boot.",url=os.environ["base"]+"/"+f,extract_size=size,extract_sha256=d.hexdigest(),image_download_size=os.stat(f).st_size,image_download_sha256=digest,release_date=str(datetime.date.today()),devices=["pi4-64bit"])
+import jsonschema
+jsonschema.validate({"os_list":[entry]},json.load(open("schema.json")))
+with open("imager.json","w") as out: json.dump({"os_list":[entry]},out,indent=2)
+PY
+trap 'rm -f -- "$p"/*.url' EXIT
+for f in "$name" README.txt SHA256SUMS.sig SHA256SUMS imager.json; do
+ url="$base/$f"
+ if [[ $f == imager.json ]]; then url=https://pub.velor.is/imager.json; fi
+ if ! curl -fsS "$url" 2>/dev/null | cmp -s - "$f"; then
+  curl -fsS --upload-file "$f" --config "$p/$f.url" >/dev/null
+ fi
+ for try in {1..5}; do
+  if curl -fsS "$url?verify=$(date +%s)" | cmp -s - "$f"; then break; fi
+  test "$try" -lt 5 || exit 1
+  sleep 4
+ done
+ echo "PUBLIC_OK $f"
+done

@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+cd /build/x
+cp /inputs/*.deb .
+sha256sum -c sources.sha256
+for f in $(awk '{print $2}' sources.sha256); do dpkg-deb -x "$f" pkgs; done
+cp pkgs/boot/config-7.0.0-48-generic base
+mkdir linux
+tar -xf pkgs/usr/src/linux-source-7.0.0/linux-source-7.0.0.tar.bz2 --strip-components=1 -C linux
+mkdir -p linux/debian/scripts
+ln -sfn /usr/bin/true linux/debian/scripts/sign-module
+export KBUILD_BUILD_USER=velor KBUILD_BUILD_HOST=tempori
+for arch in arm64 amd64; do
+ if [[ $arch == arm64 ]]; then
+  export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+  ./configure-arm64-n2
+  obj=/build/work/arm-n2-tracing
+  mapfile -t dtbs < arm64-dtbs
+  targets=(Image "${dtbs[@]}")
+  srcarch=arm64
+ else
+  unset ARCH CROSS_COMPILE
+  ./configure
+  obj=$PWD/out
+  targets=(bzImage)
+  srcarch=x86
+ fi
+ kmake(){ make -s -C linux O="$obj" -j24 "$@"; }
+ cp /build/modules.crt "$obj/velor-module.crt"
+ linux/scripts/config --file "$obj/.config" --set-str MODULE_SIG_KEY velor-module.crt -e MODULE_SIG_SHA512 -e MODULE_SIG_ALL
+ kmake olddefconfig
+ grep -qx 'CONFIG_MODULE_SIG_KEY="velor-module.crt"' "$obj/.config"
+ ./tracing-config check "$obj/.config"
+ kmake "${targets[@]}" modules
+ cmp "$obj/certs/signing_key.x509" <(openssl x509 -in /build/modules.crt -outform DER)
+ src=$PWD/linux
+ h=/build/headers-$arch
+ (cd "$obj"; srctree="$src" SRCARCH=$srcarch CC=gcc HOSTCC=gcc "$src/scripts/package/install-extmod-build" "$h"; cp .config "$h/")
+ if [[ $arch == arm64 ]]; then ./arm64-header-tools "$h" /arm; fi
+ echo "Compiled $arch $(cat "$obj/include/config/kernel.release")"
+done

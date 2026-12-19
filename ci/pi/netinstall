@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+test ! -e /var/lib/tempori-installed || exit 0
+for n in {1..60}; do
+ if ip -4 route | grep -q '^default '; then break; fi
+ sleep 2
+done
+apt-get update -o APT::Update::Error-Mode=any
+apt-get -y --no-install-recommends --no-remove install linux-tempori velor-vti
+test -s /boot/vmlinuz-$(uname -r)
+test -s /lib/modules/$(uname -r)/build/Makefile
+test "$(cat /sys/kernel/realtime)" = 1
+/usr/bin/vti cpu list >/dev/null
+apt-get clean
+touch /var/lib/tempori-installed
+echo TX_NETINSTALL_OK >/dev/console

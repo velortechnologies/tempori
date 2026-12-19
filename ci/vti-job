@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$(dirname "$0")/../vti"
+v=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
+[[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+dir="$PWD/target"
+case "$1" in
+build)
+ bash build-deb amd64
+ VTI_CARGO=cross bash build-deb arm64
+ ;;
+test)
+ cargo test --release --locked
+ t=$(mktemp -d)
+ trap 'rm -rf -- "$t"' EXIT
+ for arch in amd64 arm64; do
+  f="$dir/velor-vti_${v}_$arch.deb"
+  for field in Package:velor-vti Version:$v Architecture:$arch; do
+   test "$(dpkg-deb -f "$f" "${field%:*}")" = "${field#*:}"
+  done
+  dpkg-deb -x "$f" "$t/$arch"
+  bin="$t/$arch/usr/bin/vti"
+  test -x "$bin"
+  test -s "$t/$arch/usr/lib/systemd/system/vti-boot-cpu.service"
+  if [[ $arch == amd64 ]]; then
+   "$bin" cpu list >/dev/null
+  else
+   id=$(docker create ghcr.io/cross-rs/aarch64-unknown-linux-gnu:main /bin/true)
+   trap 'docker rm "$id" >/dev/null; rm -rf -- "$t"' EXIT
+   docker cp "$id:/usr/aarch64-linux-gnu" "$t/sysroot"
+   qemu-aarch64 -L "$t/sysroot" "$bin" cpu list >/dev/null
+  fi
+  sha256sum "$f"
+ done
+ ;;
+release)
+ cd /work/velor-apt
+ exec 8>/work/velor-apt.release.lock
+ flock -w 900 8
+ test -z "$(git status --porcelain)"
+ test "$(git branch --show-current)" = main
+ git pull --ff-only
+ test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+ same=0
+ for a in amd64 arm64; do
+  old=$(reprepro -b repo -A "$a" list stable velor-vti | awk '{print $NF}')
+  if [[ $old == "$v" ]]; then same=$((same+1)); elif [[ -n $old ]]; then dpkg --compare-versions "$v" gt "$old"; fi
+ done
+ if [[ $same == 2 ]]; then echo "VTI $v already published; no changes"; exit 0; fi
+ test "$same" = 0
+ reprepro -b repo includedeb stable "$dir/velor-vti_${v}_amd64.deb" "$dir/velor-vti_${v}_arm64.deb"
+ legacy=$(reprepro -b repo list stable vti)
+ if [[ -n $legacy ]]; then
+  reprepro -b repo remove stable vti
+ fi
+ reprepro -b repo check stable
+ gpg --batch --status-fd 1 --verify repo/dists/stable/InRelease | grep 'VALIDSIG 5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1 '
+ git add repo/db repo/dists repo/pool
+ git commit -m "Publish VTI $v for amd64 and arm64"
+ git push origin main
+ ~/.local/share/velor-apt/venv/bin/python publish.py
+ for a in amd64 arm64; do
+  path=dists/stable/main/binary-$a/Packages
+  grep -qx 'Package: velor-vti' "repo/$path"
+  if grep -qx 'Package: vti' "repo/$path"; then exit 1; fi
+  curl -fsS "https://apt.velor.is/$path" | cmp - "repo/$path"
+  curl -fsS "https://apt.velor.is/pool/main/v/velor-vti/velor-vti_${v}_$a.deb" | cmp - "$dir/velor-vti_${v}_$a.deb"
+ done
+ ;;
+*) exit 2 ;;
+esac

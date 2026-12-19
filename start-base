@@ -1,0 +1,3 @@
+#!/bin/bash
+set -e
+sudo unshare -m --propagation private bash make-base >work/base.log 2>&1 || { tail work/base.log; exit 1; }

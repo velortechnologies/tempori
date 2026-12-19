@@ -1,0 +1,13 @@
+[package]
+name = "vti"
+version = "0.1.4"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+prettytable-rs = { version = "0.10", default-features = false }
+tempfile = "3"
+
+[profile.release]
+strip = true

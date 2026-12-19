@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../work"
+d=$(mktemp -d)
+trap 'rm -f "$d/rootfs.tar.zst" "$d/rootfs.tar.zst.sig"; rmdir "$d"' EXIT
+(cd "$d"; cpio -id --quiet rootfs.tar.zst rootfs.tar.zst.sig) <image.cpio
+size=$(( $(stat -c %s image.cpio) / 1048576 + 64 ))
+mkfs.ext4 -q -F -m 0 -L TEMPORI_MEDIA -d "$d" media.new "${size}M"
+chmod 644 media.new
+mv media.new media.raw

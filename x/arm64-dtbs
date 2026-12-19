@@ -1,0 +1,5 @@
+amlogic/meson-g12b-odroid-n2-plus.dtb
+broadcom/bcm2711-rpi-4-b.dtb
+broadcom/bcm2712-rpi-5-b.dtb
+broadcom/bcm2712-d-rpi-5-b.dtb
+broadcom/bcm2837-rpi-zero-2-w.dtb

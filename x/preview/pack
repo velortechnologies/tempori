@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"/..
+t=$(mktemp -d "$PWD/preview/root.XXXXXX")
+mkdir -p "$t"/{sys,proc,dev,bin,tmp,run,etc,root,modules}
+cp pkgs/usr/bin/busybox "$t/bin"
+ln -s busybox "$t/bin/sh"
+cp config.amd64 "$t/etc/kernel.config"
+rel=$(cat out/include/config/kernel.release)
+for m in vcan can_raw virtio_blk ext4; do
+ modprobe -d "$PWD/stage" -S "$rel" --show-depends "$m"
+done | awk '$1=="insmod"&&!seen[$2]++ {print $2}' | while read -r ko; do
+ f=$(basename "$ko" .zst)
+ zstd -qdco "$t/modules/$f" "$ko"
+ echo "insmod /modules/$f" >>"$t/load"
+done
+cat >"$t/init" <<'INIT'
+#!/bin/sh
+export PATH=/bin HOME=/root TERM=linux
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+hostname tempori
+ip link set lo up
+sh -e /load && ip link add dev vcan0 type vcan && ip link set vcan0 up
+printf '\n\033[1;36m  VELOR  /  Tempori X Edition\033[0m    KVM preview\n'
+printf '  %s   realtime=%s   CPUs=%s\n' "$(uname -r)" "$(cat /sys/kernel/realtime)" "$(grep -c ^processor /proc/cpuinfo)"
+echo '  RAM only  |  uname -a  |  lsmod  |  ip link  |  exit to power off'
+echo
+export PS1='tempori:/ # '
+setsid cttyhack sh -i
+poweroff -f
+INIT
+chmod +x "$t/init"
+(cd "$t"; find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1) >preview/initrd.gz
+cp out/arch/x86/boot/bzImage preview/
+cd preview
+sha256sum bzImage initrd.gz >SHA256SUMS

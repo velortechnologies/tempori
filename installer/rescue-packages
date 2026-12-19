@@ -1,0 +1,3 @@
+vim-tiny gdisk parted smartmontools nvme-cli cryptsetup lvm2 mdadm
+iproute2 iputils-ping iputils-arping iputils-tracepath udhcpc
+bind9-dnsutils traceroute tcpdump netcat-openbsd ethtool curl openssh-client

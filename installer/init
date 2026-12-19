@@ -1,0 +1,40 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin HOME=/root TERM=linux
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+hostname tempori
+/usr/lib/systemd/systemd-udevd --daemon
+sh /load
+udevadm trigger --action=add
+udevadm settle --timeout=10
+if grep -qw tempori.media /proc/cmdline; then
+ mkdir /media
+ if ! mount -t ext4 -o ro,noload /dev/disk/by-label/TEMPORI_MEDIA /media; then
+  echo "Tempori read-only media unavailable"
+  poweroff -f
+  exit 1
+ fi
+ for file in rootfs.tar.zst rootfs.tar.zst.sig; do ln -s "/media/$file" "/$file"; done
+ echo "Tempori media mounted read-only"
+fi
+ip link set lo up
+touch /etc/resolv.conf
+for n in /sys/class/net/*; do
+ i=${n##*/}
+ [ "$i" != lo ] || continue
+ ip link set "$i" up
+ if [ "$(cat "$n/carrier" 2>/dev/null)" = 1 ]; then
+  udhcpc -n -q -t 3 -T 2 -i "$i" -s /dhcp || :
+ fi
+done
+echo 'Velor Tempori X Edition / BusyBox | tempori-install | tempori-rescue | exit to power off'
+set -f
+for opt in $(cat /proc/cmdline); do
+ case "$opt" in tempori.manifest=*) tempori-install --manifest "${opt#*=}" || echo 'Auto-install failed'; break;; esac
+done
+setsid cttyhack sh -i
+poweroff -f

@@ -1,0 +1,15 @@
+"""Render one RCI job template without storing a deployment URL in Git."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+base = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("job", choices=sorted(p.stem for p in base.glob("tempori-*.yml")))
+parser.add_argument("url")
+args = parser.parse_args()
+if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._/-]+", args.url):
+    parser.error("expected a credential-free HTTPS clone URL")
+template = (base / (args.job + ".yml")).read_text()
+print(template.replace("__REPOSITORY_URL__", json.dumps(args.url)), end="")

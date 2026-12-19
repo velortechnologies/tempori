@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+keys=(FTRACE FUNCTION_TRACER DYNAMIC_FTRACE EVENT_TRACING OSNOISE_TRACER TIMERLAT_TRACER)
+case "$1" in
+ enable)
+   for key in "${keys[@]}"; do linux/scripts/config --file "$2" -e "$key"; done ;;
+ check)
+   for key in "${keys[@]}"; do
+     grep -qx "CONFIG_$key=y" "$2" || { echo "Missing CONFIG_$key=y in $2" >&2; exit 1; }
+   done ;;
+ *) exit 2 ;;
+esac

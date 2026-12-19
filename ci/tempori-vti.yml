@@ -1,0 +1,19 @@
+git:
+  url: __REPOSITORY_URL__
+  branch: main
+secret: null
+commands:
+  build: |
+    set +x
+    bash ci/vti-job build
+  test: |
+    set +x
+    bash ci/vti-job test
+  release: |
+    set +x
+    bash ci/vti-job release
+on:
+  success: null
+  fail: null
+timeout: 14400
+enabled: true

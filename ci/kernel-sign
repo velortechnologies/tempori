@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd /build/x
+mkdir /build/debs
+for arch in arm64 amd64; do
+ if [[ $arch == arm64 ]]; then
+  export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+  obj=/build/work/arm-n2-tracing
+  stage=/build/arm-stage
+  image=$obj/arch/arm64/boot/Image
+ else
+  unset ARCH CROSS_COMPILE
+  obj=$PWD/out
+  stage=$PWD/stage
+  image=/build/boot.signed
+  sbsign --key /sign/mok.key --cert /sign/mok.crt --output "$image" "$obj/arch/x86/boot/bzImage"
+ fi
+ rel=$(cat "$obj/include/config/kernel.release")
+ cmp "$obj/certs/signing_key.x509" <(openssl x509 -in /sign/modules.crt -outform DER)
+ make -s -C linux O="$obj" -j20 CONFIG_MODULE_SIG_KEY=/sign/modules.key CONFIG_MODULE_COMPRESS_ALL=y INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
+ depmod -b "$stage" "$rel"
+ find "$stage/lib/modules" -type f -name '*.ko*' -print0 > /build/list
+ test -s /build/list
+ xargs -0 -n100 modinfo -F signer </build/list | sort -u > /build/signers
+ test "$(wc -l </build/signers)" = 1
+ grep -q . /build/signers
+ cat /build/signers
+ ./kernel-debs "$arch" "$obj" "$stage" "/build/headers-$arch" "$image" /build/debs /sign/mok.crt
+done

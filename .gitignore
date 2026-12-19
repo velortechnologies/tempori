@@ -1,0 +1,10 @@
+/work/
+/installer/target/
+
+*.key
+*.pem
+*.qcow2
+*.img
+manifest.json
+/branding/issue.preview
+/vti/target/

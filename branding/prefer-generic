@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+sh /load
+mkdir /target
+mount -t ext4 /dev/vda3 /target
+cd /
+cp branding/65-tempori-generic.cfg /target/etc/default/grub.d/
+for p in proc sys dev; do mount -o bind "/$p" "/target/$p"; done
+mkdir -p /dev/disk/by-uuid
+for dev in /dev/vda2 /dev/vda3; do uuid=$(/bin/util-blkid -s UUID -o value "$dev"); test -n "$uuid"; ln -sf "$dev" "/dev/disk/by-uuid/$uuid"; done
+chroot /target update-grub
+chroot /target grub-script-check /boot/grub/grub.cfg
+grep -E "^[[:space:]]*linux[[:space:]]" /target/boot/grub/grub.cfg | cut -c1-55
+for p in dev sys proc; do umount "/target/$p"; done
+sync
+umount /target
+echo BANNER_UPDATED
+poweroff -f

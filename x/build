@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+umask 077
+export KBUILD_BUILD_USER=velor KBUILD_BUILD_HOST=tempori
+kmake(){ nice -n 10 make -C linux O="$PWD/out" -j28 "$@"; }
+mkdir -p linux/debian/scripts
+ln -sfn /usr/bin/true linux/debian/scripts/sign-module
+./tracing-config check out/.config
+kmake bzImage
+kmake modules
+kmake CONFIG_MODULE_COMPRESS_ALL=y INSTALL_MOD_PATH="$PWD/stage" INSTALL_MOD_STRIP=1 modules_install

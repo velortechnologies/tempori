@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+dir=$(mktemp -d /work/tx-card.XXXXXXXX)
+echo "Run directory: $dir"
+git archive HEAD ci/pi | tar xf - -C "$dir"
+git rev-parse HEAD >"$dir/revision"
+base=
+for d in /work/tx-pi.????????; do
+ test -f "$d/build.log" && grep -q '^TX_BASE_OK' "$d/build.log" || continue
+ test -s "$d/export.raw" && test -s "$d/revision" || continue
+ git diff --quiet "$(cat "$d/revision")" HEAD -- ci/pi/build ci/pi/prepare branding installer/rescue-packages || continue
+ if [[ -z "$base" || $d/build.log -nt $base/build.log ]]; then base=$d; fi
+done
+test -n "$base" || { echo "Run tempori-pi first"; exit 1; }
+echo "Base: $base"
+cd "$dir"
+cp "$base"/{kernel.deb,export.raw} .
+echo 'efaa0b7601ba6f775fea449324b18853344946278b8b2e778702af33abaed549  kernel.deb'|sha256sum -c -
+dpkg-deb -x kernel.deb kernel
+cp kernel/boot/vmlinuz-* Image
+mkdir fat out
+while read -r hash file; do
+ curl -fsSL --retry 3 "https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/$file" -o "fat/$file"
+done < ci/pi/firmware.sha256
+(cd fat; sha256sum -c ../ci/pi/firmware.sha256)
+docker run --rm --network none -v "$dir:/build" tempori-media:0.1 bash /build/ci/pi/assemble
+name=tempori-x-0.1-arm64-pi4.img.zst
+zstd -T6 -6 --quiet disk.img -o "out/$name"
+zstd -dc "out/$name" | cmp - disk.img
+sha256sum disk.img >raw.sha
+ssh-keygen -q -t ed25519 -N "" -f qa-key
+cp --sparse=always disk.img qa.img
+vm=txvm-${dir##*.}
+cleanup(){
+ docker stop -t 2 "$vm" >/dev/null 2>&1 || :
+ rm -f -- qa-key qa-key.pub
+}
+trap cleanup EXIT
+docker run --rm --network none -v "$dir:/build" -w /build tempori-media:0.1 mcopy -i qa.img@@1048576 qa-key.pub ::authorized_keys
+printf "root:x:0:0:root:/root:/bin/bash\nrci:x:%s:%s:RCI:/tmp:/bin/bash\n" "$(id -u)" "$(id -g)" >qa-passwd
+opts=(--rm --cap-drop ALL --security-opt no-new-privileges -u "$(id -u):$(id -g)" -v "$dir:/build" -w /build)
+for pass in 1 2; do
+ docker run "${opts[@]}" --name "$vm" tempori-kbuild:26.04 bash ci/pi/verify "$pass" &
+ pid=$!
+ for i in {1..140}; do
+  if test -f "guest-$pass"; then break; fi
+  kill -0 "$pid" || { tail -15 "qa-$pass.log"; exit 1; }
+  sleep 2
+ done
+ test -f "guest-$pass"
+ docker run "${opts[@]}" -v "$dir/qa-passwd:/etc/passwd:ro" --network "container:$vm" tempori-media:0.1 bash ci/pi/check
+ wait "$pid"
+ echo "PI_BOOT_PASS $pass"
+done
+sha256sum -c raw.sha
+cd out
+cp ../ci/pi/README.md README.txt
+sha256sum "$name" README.txt >SHA256SUMS
+fpr=5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1
+gpg --batch --local-user "$fpr" --detach-sign SHA256SUMS
+gpg --batch --status-fd 1 --verify SHA256SUMS.sig SHA256SUMS | grep "VALIDSIG $fpr "
+cat SHA256SUMS

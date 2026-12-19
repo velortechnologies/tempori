@@ -1,0 +1,36 @@
+#!/bin/bash
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive
+set -Eeo pipefail
+trap 'echo TX_FAIL_LINE:$LINENO' ERR
+finish() { sync; /build/busybox poweroff -f; }
+trap finish EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts; mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+/build/busybox ip link set lo up
+/build/busybox ip link set eth0 up
+/build/busybox ip addr add 10.0.2.15/24 dev eth0
+/build/busybox ip route add default via 10.0.2.2
+rm -f /etc/resolv.conf
+echo nameserver 10.0.2.3 >/etc/resolv.conf
+cd /build
+printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
+chmod +x /usr/sbin/policy-rc.d
+rm -f /etc/apt/sources.list.d/ubuntu.sources
+for suite in resolute resolute-updates resolute-security; do echo "deb http://ports.ubuntu.com/ubuntu-ports $suite main universe restricted"; done >/etc/apt/sources.list
+echo 'Acquire::Languages "none";' >/etc/apt/apt.conf.d/80tx
+apt-get update -o APT::Update::Error-Mode=any
+apt-get -y --no-install-recommends upgrade
+apt-get -y --no-install-recommends install systemd systemd-sysv udev dbus netplan.io systemd-resolved iproute2 openssh-server ca-certificates cron chrony e2fsprogs dosfstools kmod procps util-linux fdisk sudo zstd wpasupplicant $(cat installer/rescue-packages)
+install -m644 velor.gpg /etc/apt/keyrings/velor.gpg
+echo 'deb [signed-by=/etc/apt/keyrings/velor.gpg] https://apt.velor.is stable main' >/etc/apt/sources.list.d/velor.list
+apt-get clean
+rm -f /usr/sbin/policy-rc.d /etc/ssh/ssh_host_* /var/lib/systemd/random-seed
+truncate -s0 /etc/machine-id
+sh branding/apply /
+rm -f /etc/resolv.conf
+ln -s /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+cd /
+tar --one-file-system --exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run --exclude=./build --exclude=./var/lib/apt/lists --exclude=./var/log --exclude=./tmp -cf - . | /build/busybox dd of=/dev/vdb bs=1M
+echo TX_BASE_OK

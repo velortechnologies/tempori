@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+d=$(realpath "$1")
+cd /work/velor-apt
+exec 8>/work/velor-apt.release.lock
+flock -w 900 8
+test -z "$(git status --porcelain)"
+test "$(git branch --show-current)" = main
+git pull --ff-only
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+files=("$d"/*.deb)
+test "${#files[@]}" = 6
+for a in amd64 arm64; do
+ meta=("$d"/linux-tempori_*_"$a".deb)
+ test "${#meta[@]}" = 1
+ v=$(dpkg-deb -f "$meta" Version)
+ test "${version:=$v}" = "$v"
+ old=$(reprepro -b repo -A "$a" list stable linux-tempori | awk '{print $NF}')
+ dpkg --compare-versions "$v" gt "$old" || { echo "Refusing existing/older version $v";exit 1; }
+ for p in linux-image linux-headers linux-tempori; do
+  f=("$d"/"$p"*_"$v"_"$a".deb)
+  test "${#f[@]}" = 1
+  test "$(dpkg-deb -f "$f" Architecture)" = "$a"
+  test "$(dpkg-deb -f "$f" Version)" = "$v"
+  test "$(dpkg-deb -f "$f" Package)" = "$(basename "$f"|cut -d_ -f1)"
+ done
+done
+reprepro -b repo includedeb stable "${files[@]}"
+reprepro -b repo check stable
+gpg --batch --status-fd 1 --verify repo/dists/stable/InRelease | grep 'VALIDSIG 5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1 '
+git add repo/db repo/dists repo/pool
+git commit -m "Tempori kernel $version (amd64, arm64)"
+git push origin main
+~/.local/share/velor-apt/venv/bin/python publish.py
+for a in amd64 arm64;do
+ path=dists/stable/main/binary-$a/Packages
+ curl -fsS "https://apt.velor.is/$path" | cmp - "repo/$path"
+done

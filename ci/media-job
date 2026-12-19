@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
+umask 077
+dir=$(mktemp -d /work/tempori-media-0.1.XXXXXXXX)
+echo "Run directory: $dir"
+git rev-parse HEAD >"$dir/revision"
+git archive HEAD branding ci installer x/sources.sha256 make-base pack | tar xf - -C "$dir"
+cd "$dir"
+mkdir -p out work x/pkgs
+(cd installer; cargo test --release --locked && cargo build --release --locked)
+(cd /work/tempori-inputs; grep '  busybox-static_' "$dir/x/sources.sha256" | sha256sum -c -)
+dpkg-deb -x /work/tempori-inputs/busybox-static_*amd64.deb x/pkgs
+docker build -q -t tempori-media:0.1 - <ci/media.Dockerfile
+docker run --rm -v "$dir:/src:ro" -v "$dir/work:/out" -w /src ubuntu:26.04 bash ci/media-base
+docker run --rm --network none -v "$dir:/src" -v "$dir/out:/out" -w /src tempori-media:0.1 bash -ec 'bash pack; bash ci/media-iso'
+cd out
+sha256sum *.iso >SHA256SUMS
+cat SHA256SUMS

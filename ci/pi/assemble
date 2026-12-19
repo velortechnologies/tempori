@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+cd /build
+id=7a580101
+mkdir target
+tar -xf export.raw -C target
+(cd target; bash /build/ci/pi/customize "$id")
+test ! -e target/root/.ssh/authorized_keys
+test ! -e target/usr/bin/vti
+test ! -e target/etc/ssh/ssh_host_ed25519_key
+test ! -s target/etc/machine-id
+mkfs.ext4 -q -F -L TEMPORI -d target rootfs.raw 3G
+truncate -s 128M boot.raw
+mkfs.vfat -F32 -n TEMPBOOT boot.raw
+cp Image fat/kernel8.img
+cp kernel/usr/lib/linux-image-*/broadcom/bcm2711-rpi-4-b.dtb fat/
+cat >fat/config.txt <<'CFG'
+[all]
+arm_64bit=1
+enable_uart=1
+enable_gic=1
+auto_initramfs=0
+kernel=kernel8.img
+device_tree=bcm2711-rpi-4-b.dtb
+core_freq=250
+CFG
+echo "console=ttyS0,115200 root=PARTUUID=$id-02 rootfstype=ext4 rootwait rw net.ifnames=0" >fat/cmdline.txt
+cp ci/pi/README.md fat/README.txt
+mcopy -i boot.raw fat/* ::
+truncate -s 3201M disk.img
+sfdisk disk.img <<PT
+label: dos
+label-id: 0x$id
+start=2048, size=262144, type=c, bootable
+start=264192, size=6291456, type=83
+PT
+dd if=boot.raw of=disk.img bs=1M seek=1 conv=notrunc,sparse status=none
+dd if=rootfs.raw of=disk.img bs=1M seek=129 conv=notrunc,sparse status=none
+mdir -i disk.img@@1048576 ::
+mcopy -i disk.img@@1048576 ::kernel8.img check.img
+cmp Image check.img
+e2fsck -fn rootfs.raw
+chown --reference=. disk.img

@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+dir=$(mktemp -d /work/tx-pi.XXXXXXXX)
+echo "Run directory: $dir"
+git archive HEAD ci/pi branding installer/rescue-packages | tar xf - -C "$dir"
+git rev-parse HEAD >"$dir/revision"
+cd "$dir"
+curl -fLsS --retry 3 https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ubuntu-base-26.04.1-base-arm64.tar.gz -o base.tgz
+echo '5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd  base.tgz' | sha256sum -c -
+rel=7.0.14-48-tempori-rt2
+curl -fLsS --retry 3 "https://apt.velor.is/pool/main/l/linux-image-$rel/linux-image-${rel}_7.0.14-48+tempori.rt2.1_arm64.deb" -o kernel.deb
+echo 'efaa0b7601ba6f775fea449324b18853344946278b8b2e778702af33abaed549  kernel.deb'|sha256sum -c -
+curl -fsSL https://apt.velor.is/gpg.key | gpg --dearmor >velor.gpg
+gpg --show-keys --with-colons velor.gpg | awk -F: '$1=="fpr"{print $10;exit}'|grep -x 5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1
+docker run --rm --network none -v "$dir:/build" -w /build tempori-kbuild:26.04 bash -ec '
+ mkdir root
+ tar xzf base.tgz -C root --exclude=dev/*
+ mkdir -p root/{dev,proc,sys,run,build}
+ cp -r ci/pi branding installer velor.gpg root/build/
+ cp /arm/usr/bin/busybox root/build/busybox
+ dpkg-deb -x kernel.deb kernel
+ cp kernel/boot/vmlinuz-* Image
+ mkfs.ext4 -q -F -d root root.raw 4G
+ truncate -s 2048M export.raw
+ chown --reference=. root.raw export.raw
+'
+docker run --rm -u "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges -v "$dir:/build" -w /build tempori-kbuild:26.04 bash -ec '
+ timeout 3600 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 3072 -nographic -no-reboot -kernel Image -drive file=root.raw,if=virtio,format=raw -drive file=export.raw,if=virtio,format=raw -netdev user,id=n -device virtio-net-device,netdev=n -append "console=ttyAMA0 root=/dev/vda rw init=/build/pi/prepare panic=1" </dev/null >build.log 2>&1 || { grep -B3 TX_FAIL_LINE build.log; tail -20 build.log; exit 1; }
+ grep -q "^TX_BASE_OK" build.log || { grep -B3 TX_FAIL_LINE build.log; tail -20 build.log; exit 1; }
+'
+echo "ARM64 base ready: $dir"

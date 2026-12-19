@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "$1" in
+ bound|renew)
+  ip addr replace "$ip/${mask:-24}" dev "$interface"
+  for gw in ${router:-}; do ip route replace default via "$gw" dev "$interface" && break; done
+  if [ -n "${dns:-}" ]; then
+   for ns in $dns; do echo "nameserver $ns"; done >/etc/resolv.conf
+  fi
+ ;;
+esac

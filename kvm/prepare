@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p work
+test -s work/bzImage
+cd work
+test -s boot.zst
+../kvm/split-media

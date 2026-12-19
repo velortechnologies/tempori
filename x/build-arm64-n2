@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+export KBUILD_BUILD_USER=velor KBUILD_BUILD_HOST=tempori
+o=$(realpath ../work/arm-n2-tracing)
+./tracing-config check "$o/.config"
+mapfile -t dtbs < arm64-dtbs
+nice make -C linux O="$o" -j"${JOBS:-$(nproc)}" Image "${dtbs[@]}"
+./tracing-config check "$o/.config"

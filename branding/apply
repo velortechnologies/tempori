@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+b=$1
+test -e "$b/usr/lib/systemd/system/multi-user.target"
+mkdir -p "$b/usr/local/libexec" "$b/usr/local/share/velor"
+cp branding/velor-issue "$b/usr/local/libexec/"
+chmod 755 "$b/usr/local/libexec/velor-issue"
+cp branding/logo.* "$b/usr/local/share/velor/"
+for unit in getty serial-getty; do
+ dir="$b/etc/systemd/system/$unit@.service.d"
+ mkdir -p "$dir"
+ printf '[Unit]\nWants=velor-issue.service\nAfter=velor-issue.service\n' >"$dir/10-velor.conf"
+ printf '[Service]\nExecStart=\n' >"$dir/20-login.conf"
+ sed -n 's|^ExecStart=-/usr/sbin/agetty |ExecStart=-/usr/sbin/agetty --nohostname |p' "$b/usr/lib/systemd/system/$unit@.service" >>"$dir/20-login.conf"
+ grep -q -- '--nohostname' "$dir/20-login.conf"
+done
+if grep -q '^Velor Tempori X Edition' "$b/etc/issue"; then : >"$b/etc/issue"; fi
+sh branding/defaults "$b"
+cat >"$b/etc/systemd/system/velor-issue.service" <<'UNIT'
+[Unit]
+Description=Velor console banner
+After=systemd-user-sessions.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/velor-issue
+UNIT
+printf '[Service]\nTTYRows=24\nTTYColumns=80\n' >"$b/etc/systemd/system/serial-getty@.service.d/30-fast.conf"
+mkdir -p "$b/etc/default/grub.d" "$b/etc/systemd/system/multi-user.target.wants"
+echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet"' > "$b/etc/default/grub.d/60-tempori.cfg"
+cat >"$b/etc/systemd/system/velor-start.service" <<'UNIT'
+[Unit]
+Description=Tempori boot status
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionKernelCommandLine=quiet
+[Service]
+Type=oneshot
+StandardOutput=tty
+TTYPath=/dev/console
+ExecStart=/bin/echo "  [1/2] Filesystems mounted. Starting services..."
+UNIT
+ln -sfn ../velor-start.service "$b/etc/systemd/system/multi-user.target.wants/velor-start.service"
+cp branding/65-tempori-generic.cfg "$b/etc/default/grub.d/"

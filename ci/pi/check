@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd /build
+export HOME=/tmp
+rssh(){ ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/build/qa-hosts -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -i /build/qa-key -p2222 root@127.0.0.1 "$@"; }
+for i in {1..40}; do if rssh true 2>/dev/null; then break; fi; sleep 2; done
+rssh 'set -e; uname -a; test "$(cat /sys/kernel/realtime)" = 1; mountpoint /boot/firmware; systemctl is-active ssh; ip -4 route; systemctl start tempori-netinstall || { journalctl -u tempori-netinstall -n30 --no-pager; exit 1; }; test -e /var/lib/tempori-installed; dpkg-query -W linux-tempori velor-vti; vti cpu list; test -s /lib/modules/$(uname -r)/build/Makefile; systemctl --failed --no-legend; test -z "$(systemctl --failed --no-legend)"; echo TX_QA_OK'
+rssh 'systemctl --no-block poweroff'

@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+boot=/boot/firmware
+mountpoint -q "$boot"
+if [[ ! -s /root/.ssh/authorized_keys && -s $boot/authorized_keys ]]; then
+ ssh-keygen -l -f "$boot/authorized_keys" >/dev/null
+ install -Dm600 "$boot/authorized_keys" /root/.ssh/authorized_keys
+fi
+ssh-keygen -A
+echo TX_SSH_READY >/dev/console

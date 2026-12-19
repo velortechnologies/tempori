@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+if [[ ${1:-} == --container ]]; then
+ test -e /.dockerenv && test "$PWD" = /tmp/build || exit 1
+ b=/
+else
+b=$PWD/work/base
+test -x "$b/bin/bash"
+mount --rbind /dev "$b/dev"
+mount -t proc proc "$b/proc"
+mount --rbind /sys "$b/sys"
+cp -L /etc/resolv.conf "$b/etc/resolv.conf.tmp"
+mv -T "$b/etc/resolv.conf.tmp" "$b/etc/resolv.conf"
+fi
+cat >"$b/etc/apt/sources.list" <<EOF
+deb http://archive.ubuntu.com/ubuntu resolute main universe restricted multiverse
+deb http://archive.ubuntu.com/ubuntu resolute-updates main universe restricted multiverse
+deb http://security.ubuntu.com/ubuntu resolute-security main universe restricted multiverse
+EOF
+printf '#!/bin/sh\nexit 101\n' >"$b/usr/sbin/policy-rc.d"
+chmod 755 "$b/usr/sbin/policy-rc.d"
+export DEBIAN_FRONTEND=noninteractive
+chroot "$b" apt-get update -o APT::Update::Error-Mode=any
+if [[ $b == / ]]; then apt-get -y --no-install-recommends install curl gpg zstd ca-certificates; fi
+chroot "$b" apt-get -y --no-install-recommends upgrade
+chroot "$b" apt-get -y --no-install-recommends install systemd systemd-sysv udev dbus netplan.io systemd-resolved iproute2 iputils-ping openssh-server openssh-client apt ubuntu-keyring ca-certificates tzdata chrony cron logrotate e2fsprogs dosfstools mount kmod procps lsof strace ethtool pciutils usbutils curl less nano binutils file tar gzip xz-utils zstd grub-pc-bin grub-efi-amd64-bin grub2-common initramfs-tools bash coreutils util-linux fdisk
+xargs -a installer/rescue-packages chroot "$b" apt-get -y --no-install-recommends install
+curl -fsS https://apt.velor.is/gpg.key | gpg --dearmor >"$b/etc/apt/keyrings/velor.gpg"
+gpg --show-keys --with-colons "$b/etc/apt/keyrings/velor.gpg" | awk -F: '$1=="fpr"{print $10;exit}' | grep -x 5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1
+echo 'deb [signed-by=/etc/apt/keyrings/velor.gpg] https://apt.velor.is stable main' >"$b/etc/apt/sources.list.d/velor.list"
+if [[ $b != / ]]; then
+cp -L /etc/resolv.conf "$b/etc/resolv.conf.tmp"
+mv -T "$b/etc/resolv.conf.tmp" "$b/etc/resolv.conf"
+fi
+chroot "$b" apt-get update -o APT::Update::Error-Mode=any
+echo RESUME=none >"$b/etc/initramfs-tools/conf.d/resume"
+# Only the installer boot image and its early drivers need a build-time kernel.
+# Keep the signed APT download outside the target rootfs.
+test ! -e "$b/opt/tempori-debs" && test ! -e "$b/usr/bin/vti" || exit 1
+chroot "$b" apt-get clean
+chroot "$b" apt-get -y --download-only --no-install-recommends install linux-tempori
+images=("$b"/var/cache/apt/archives/linux-image-*-tempori-rt*_amd64.deb)
+test "${#images[@]}" = 1 && test -s "${images[0]}" || exit 1
+install -m644 "${images[0]}" work/boot-kernel.deb
+chroot "$b" apt-get clean
+chroot "$b" systemctl enable systemd-networkd systemd-resolved ssh cron chrony
+chroot "$b" systemctl disable systemd-networkd-wait-online.service
+echo 'PermitRootLogin prohibit-password' >"$b/etc/ssh/sshd_config.d/01-tempori.conf"
+echo 'Velor Tempori X Edition 0.1  \n \l' >"$b/etc/issue"
+sh branding/apply "$b"
+truncate -s0 "$b/etc/machine-id"
+unlink "$b/usr/sbin/policy-rc.d"
+find "$b/etc/ssh" -name 'ssh_host_*key*' -delete
+find "$b/var/lib/apt/lists" -type f -delete
+tar --exclude=./tmp/build --exclude=./src --exclude=./out --exclude=./.dockerenv --exclude=./etc/resolv.conf --exclude=./etc/hosts --exclude=./etc/hostname --one-file-system --exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run --exclude=./var/log/apt --exclude=./var/log/bootstrap.log --exclude=./var/log/dpkg.log -C "$b" -cf - . | zstd -T6 -4 -f -o work/rootfs.tar.zst

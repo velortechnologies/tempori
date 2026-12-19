@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+b=$1
+test -e "$b/usr/lib/systemd/system/multi-user.target"
+ln -sfn /usr/lib/systemd/system/multi-user.target "$b/etc/systemd/system/default.target"
+for f in "$b/etc/pam.d/login" "$b/etc/pam.d/sshd"; do
+ [ -f "$f" ] || continue
+ sed -i '/^[[:space:]]*session[[:space:]].*pam_motd\.so/s/^/# Tempori: /' "$f"
+done
+printf 'PrintMotd no\n' >"$b/etc/ssh/sshd_config.d/00-tempori-motd.conf"
