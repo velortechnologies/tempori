@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 dir=$(mktemp -d /work/tx-card.XXXXXXXX)
 echo "Run directory: $dir"
-git archive HEAD ci/pi | tar xf - -C "$dir"
+git archive HEAD ci/pi ci/arm64/stage-rt | tar xf - -C "$dir"
 git rev-parse HEAD >"$dir/revision"
 base=
 for d in /work/tx-pi.????????; do
@@ -15,8 +15,9 @@ done
 test -n "$base" || { echo "Run tempori-pi first"; exit 1; }
 echo "Base: $base"
 cd "$dir"
-cp "$base"/{kernel.deb,export.raw} .
-echo 'efaa0b7601ba6f775fea449324b18853344946278b8b2e778702af33abaed549  kernel.deb'|sha256sum -c -
+cp "$base/export.raw" .
+bash ci/arm64/stage-rt "${ARM64_DEBS:-/work/tempori-arm64-debs}" rt
+cp rt/linux-image-*.deb kernel.deb
 dpkg-deb -x kernel.deb kernel
 cp kernel/boot/vmlinuz-* Image
 mkdir fat out

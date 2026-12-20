@@ -7,7 +7,7 @@ for n in {1..60}; do
  sleep 2
 done
 apt-get update -o APT::Update::Error-Mode=any
-apt-get -y --no-install-recommends --no-remove install linux-tempori velor-vti
+apt-get -y --no-install-recommends --no-remove install /usr/local/share/tempori-rt/*.deb velor-vti
 test -s /boot/vmlinuz-$(uname -r)
 test -s /lib/modules/$(uname -r)/build/Makefile
 test "$(cat /sys/kernel/realtime)" = 1

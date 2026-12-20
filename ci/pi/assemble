@@ -3,7 +3,10 @@ set -euo pipefail
 cd /build
 id=7a580101
 mkdir target
-tar -xf export.raw -C target
+tar --exclude=./.gnupg -xf export.raw -C target
+test ! -e target/.gnupg
+install -d target/usr/local/share/tempori-rt
+install -m644 rt/*.deb target/usr/local/share/tempori-rt/
 (cd target; bash /build/ci/pi/customize "$id")
 test ! -e target/root/.ssh/authorized_keys
 test ! -e target/usr/bin/vti

@@ -1,5 +1,10 @@
 #!/bin/bash
 set -euo pipefail
+tar --zstd -tf work/rootfs.tar.zst >work/rootfs.list
+if grep -Eq '(^|/)([.]gnupg|tempori-gpg[.][^/]+|pubring[.]kbx|trustdb[.]gpg)(/|$)' work/rootfs.list; then
+ echo "Unexpected GPG build state in rootfs" >&2
+ exit 1
+fi
 t=$(mktemp -d "$PWD/work/ram.XXXXXX")
 mkdir -p "$t"/{sys,proc,dev,bin,tmp,run,etc,root,modules,sbin,usr/lib/systemd,usr/lib/udev/rules.d,usr/libexec/netplan,etc/ssl/certs,usr/share,usr/bin}
 cp x/pkgs/usr/bin/busybox "$t/bin"
@@ -44,7 +49,7 @@ rel=${pkg#linux-image-}
 dpkg-deb -x "$deb" "$stage"
 extra=()
 if [[ $arch == arm64 ]]; then
- for deb in work/modules/*.deb; do dpkg-deb -x "$deb" "$stage"; done
+ grep -qx CONFIG_PREEMPT_RT=y "$stage/boot/config-$rel"
  extra=(virtio_pci virtio_mmio xhci_pci xhci_plat_hcd usbhid hid_generic usb_storage uas)
 fi
 ln -s usr/lib "$stage/lib"

@@ -109,7 +109,7 @@ e2fsprogs, Python 3, qemu-system-arm and qemu-efi-aarch64. Run as an
 ordinary user from the checkout root:
 
     mkdir -p work
-    bash ci/arm64/build
+    ARM64_DEBS=/path/to/verified/arm64/debs bash ci/arm64/build
     bash ci/arm64/check work/uefi-arm64.RUNID/out/tempori-x-0.1-arm64.iso
 
 Replace RUNID with the suffix printed by the build. SHA256SUMS and
@@ -118,10 +118,17 @@ boot.txt accompany the ISO. Set AAVMF_DIR if firmware is not under
 PL011 serial entry and checks the live environment without a target disk.
 No legacy BIOS or Secure Boot support is assumed.
 
-The disposable builder VM boots the pinned Tempori RT kernel. The ISO and
-installed ARM64 system default to Ubuntu linux-image-generic because the
-current board-oriented RT kernel lacks NVMe and framebuffer console support.
-This is not an RT kernel release. Network access is required during
-installation for the kernel and VTI. Use the normal console menu entry
-with a display, or PL011 for ttyAMA0. Board-specific firmware and DTBs
-are not supplied by this ISO.
+The disposable build VM uses a pinned bootstrap kernel. Both media jobs
+require a trusted RT3 kernel package directory (`ARM64_DEBS`, default
+`/work/tempori-arm64-debs`) containing matching image, headers and
+linux-tempori packages. The ISO and Pi 4 card boot PREEMPT_RT and include
+these packages for installation. VTI and dependencies still need network
+access. An explicit linux-generic or linux-image-generic manifest entry
+selects Ubuntu generic instead on UEFI. The Pi uses the firmware partition
+and boots without an initramfs. UEFI machines need standard firmware;
+use PL011 for ttyAMA0.
+
+On ARM64 UEFI, the installer and installed GRUB entry use `efi=runtime`
+for firmware-backed clocks on machines without a separate RTC. Firmware
+calls can affect worst-case RT latency. Before disabling runtime services,
+verify that another clock source provides valid wall time at boot.

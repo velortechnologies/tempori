@@ -36,7 +36,7 @@ with open('boot.log','wb') as log, subprocess.Popen(args,stdin=subprocess.PIPE,s
                 phase=1
             if phase==1 and b'exit to power off' in buf:
                 time.sleep(1)
-                vm.stdin.write(b'uname -m; test -d /sys/firmware/efi && test -s /rootfs.tar.zst && tempori-install --help 2>&1 | tee /tmp/probe; cat /tmp/probe; test -d /sys/firmware/efi && test -s /rootfs.tar.zst && grep -q "no unused writable disk" /tmp/probe && echo UEFI_"TEST_OK"\n')
+                vm.stdin.write(b'date -u; uname -m; test -d /sys/firmware/efi && test -s /rootfs.tar.zst && tempori-install --help 2>&1 | tee /tmp/probe; cat /tmp/probe; test "$(cat /sys/kernel/realtime)" = 1 && test "$(date +%s)" -gt 1767225600 && test -d /sys/firmware/efi && test -s /rootfs.tar.zst && grep -q "no unused writable disk" /tmp/probe && echo UEFI_"TEST_OK"\n')
                 vm.stdin.flush()
                 phase=2
             if phase==2 and b'UEFI_TEST_OK' in buf and b'aarch64' in buf:

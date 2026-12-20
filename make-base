@@ -40,8 +40,13 @@ if [[ $b == / ]]; then apt-get -y --no-install-recommends install curl gpg zstd 
 chroot "$b" apt-get -y --no-install-recommends upgrade
 chroot "$b" apt-get -y --no-install-recommends install systemd systemd-sysv udev dbus netplan.io systemd-resolved iproute2 iputils-ping openssh-server openssh-client apt ubuntu-keyring ca-certificates tzdata chrony cron logrotate e2fsprogs dosfstools mount kmod procps lsof strace ethtool pciutils usbutils curl less nano binutils file tar gzip xz-utils zstd "${grub[@]}" grub2-common initramfs-tools bash coreutils util-linux fdisk
 xargs -a installer/rescue-packages chroot "$b" apt-get -y --no-install-recommends install
+export GNUPGHOME=$(mktemp -d /tmp/tempori-gpg.XXXXXXXX)
+trap 'rm -rf -- "$GNUPGHOME"' EXIT
 curl -fsS https://apt.velor.is/gpg.key | gpg --dearmor >"$b/etc/apt/keyrings/velor.gpg"
 gpg --show-keys --with-colons "$b/etc/apt/keyrings/velor.gpg" | awk -F: '$1=="fpr"{print $10;exit}' | grep -x 5E2E91DEA52B6DECF930E4DCDC9FD3D6FA1CD4C1
+rm -rf -- "$GNUPGHOME"
+trap - EXIT
+unset GNUPGHOME
 echo 'deb [signed-by=/etc/apt/keyrings/velor.gpg] https://apt.velor.is stable main' >"$b/etc/apt/sources.list.d/velor.list"
 if [[ $b != / ]]; then
 cp -L /etc/resolv.conf "$b/etc/resolv.conf.tmp"
@@ -54,12 +59,9 @@ echo RESUME=none >"$b/etc/initramfs-tools/conf.d/resume"
 test ! -e "$b/opt/tempori-debs" && test ! -e "$b/usr/bin/vti" || exit 1
 chroot "$b" apt-get clean
 if [[ $arch == arm64 ]]; then
- chroot "$b" apt-get -y --download-only --no-install-recommends install linux-image-generic
- images=("$b"/var/cache/apt/archives/linux-image-[0-9]*-generic_*_arm64.deb)
- modules=("$b"/var/cache/apt/archives/linux-modules-*-generic_*_arm64.deb)
- test -s "${modules[0]}"
- mkdir -p work/modules
- cp "${modules[@]}" work/modules/
+ images=(work/rt/linux-image-*-tempori-rt*_arm64.deb)
+ install -d "$b/usr/local/share/tempori-rt"
+ install -m644 work/rt/*.deb "$b/usr/local/share/tempori-rt/"
 else
  chroot "$b" apt-get -y --download-only --no-install-recommends install linux-tempori
 images=("$b"/var/cache/apt/archives/linux-image-*-tempori-rt*_"${arch}".deb)
@@ -76,4 +78,4 @@ truncate -s0 "$b/etc/machine-id"
 unlink "$b/usr/sbin/policy-rc.d"
 find "$b/etc/ssh" -name 'ssh_host_*key*' -delete
 find "$b/var/lib/apt/lists" -type f -delete
-tar --exclude=./tmp/build --exclude=./src --exclude=./out --exclude=./.dockerenv --exclude=./etc/resolv.conf --exclude=./etc/hosts --exclude=./etc/hostname --one-file-system --exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run --exclude=./var/log/apt --exclude=./var/log/bootstrap.log --exclude=./var/log/dpkg.log -C "$b" -cf - . | zstd -T6 -4 -f -o work/rootfs.tar.zst
+tar --exclude=./root/.gnupg --exclude=./.gnupg --exclude=./tmp/build --exclude=./src --exclude=./out --exclude=./.dockerenv --exclude=./etc/resolv.conf --exclude=./etc/hosts --exclude=./etc/hostname --one-file-system --exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run --exclude=./var/log/apt --exclude=./var/log/bootstrap.log --exclude=./var/log/dpkg.log -C "$b" -cf - . | zstd -T6 -4 -f -o work/rootfs.tar.zst

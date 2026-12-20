@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
+rt=$(realpath "${ARM64_DEBS:-/work/tempori-arm64-debs}")
 dir=$(mktemp -d "$PWD/work/uefi-arm64.XXXXXXXX")
 echo "Run directory: $dir"
 mkdir -p "$dir"/{root,out}
@@ -25,6 +26,7 @@ d=root/tmp/build
 cp -r ../../{branding,ci,pack,make-base} "$d/"
 cp ../../installer/{init,dhcp,install-disk,rescue-dhcp,rescue-packages,tempori-rescue} "$d/installer/"
 cp ../../installer/target/aarch64-unknown-linux-gnu/release/tempori-install "$d/installer/target/release/"
+bash ../../ci/arm64/stage-rt "$rt" "$d/work/rt"
 dpkg-deb -x busy.deb "$d/x/pkgs"
 dpkg-deb -x kernel.deb kernel
 cp kernel/boot/vmlinuz-* Image
