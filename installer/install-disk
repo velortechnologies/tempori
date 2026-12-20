@@ -22,7 +22,13 @@ generic=no
 for package in "$@"; do
  case "$package" in linux-generic|linux-image-generic) generic=yes;; esac
 done
-if [ "$generic" = no ]; then set -- linux-tempori "$@"; fi
+if [ "$generic" = no ]; then
+ case "$(uname -m)" in
+  aarch64) set -- linux-image-generic "$@"; generic=yes ;;
+  x86_64) set -- linux-tempori "$@" ;;
+  *) exit 1 ;;
+ esac
+fi
 set -- velor-vti "$@"
 step 0 'Fetching kernel and VTI from APT before disk changes'
 stage=/run/apt-stage
@@ -116,16 +122,29 @@ if [ "$generic" = yes ]; then
 fi
 sh /tempori-defaults "$target"
 ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf
-step 5 'Installing BIOS bootloader'
-chroot . grub-install --target=i386-pc "$disk"
+case "$(uname -m)" in
+aarch64)
+ efi=arm64-efi
+ console='console=tty0'
+ case " $(cat /proc/cmdline) " in *" console=ttyAMA0"*) console="$console console=ttyAMA0,115200";; esac
+ terminal=console
+ ;;
+x86_64)
+ efi=x86_64-efi
+ console='console=tty0 console=ttyS0,115200'
+ terminal='console serial'
+ step 5 'Installing BIOS bootloader'
+chroot . grub-install --target=i386-pc "$disk" ;;
+*) exit 1 ;;
+esac
 step 6 'Installing UEFI bootloader'
-chroot . grub-install --target=x86_64-efi --efi-directory=/boot/efi --no-nvram --removable
+chroot . grub-install --target="$efi" --efi-directory=/boot/efi --no-nvram --removable
 cat >etc/default/grub <<GRUB
 GRUB_TIMEOUT=1
 GRUB_DISTRIBUTOR=Tempori
-GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200"
+GRUB_CMDLINE_LINUX="$console"
 GRUB_DISABLE_OS_PROBER=true
-GRUB_TERMINAL="console serial"
+GRUB_TERMINAL="$terminal"
 GRUB_SERIAL_COMMAND="serial --speed=115200"
 GRUB
 step 7 'Writing boot menu and syncing'

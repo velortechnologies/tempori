@@ -1,0 +1,29 @@
+#!/bin/bash
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive
+cd /tmp/build
+bb=$PWD/x/pkgs/usr/bin/busybox
+trap 'echo TX_FAIL_LINE:$LINENO' ERR
+trap 'sync; "$bb" poweroff -f' EXIT
+chown -Rh 0:0 /*
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+touch /run/tempori-builder
+"$bb" ip link set lo up
+"$bb" ip link set eth0 up
+"$bb" ip addr add 10.0.2.15/24 dev eth0
+"$bb" ip route add default via 10.0.2.2
+rm -f /etc/resolv.conf /etc/apt/sources.list.d/ubuntu.sources
+echo nameserver 10.0.2.3 >/etc/resolv.conf
+echo 'Acquire::Languages "none";' >/etc/apt/apt.conf.d/80tx
+bash make-base --arm64-guest
+apt-get update -o APT::Update::Error-Mode=any
+apt-get -y --no-install-recommends install cpio xorriso mtools grub-common
+bash pack
+mkdir -p /out
+bash ci/media-iso
+tar -C /out -cf - . | "$bb" dd of=/dev/vdb bs=1M
+echo TX_ISO_OK

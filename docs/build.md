@@ -99,3 +99,29 @@ The kernel check uses temporary keys and does not publish packages.
 Kernel releases require matching amd64 and arm64 versions. For VTI,
 update Cargo.toml and Cargo.lock together. The Raspberry Pi pipeline
 builds the base, tests the card image and publishes in separate jobs.
+
+## ARM64 UEFI netinstall/rescue ISO
+
+For AArch64 machines with standard UEFI (not the Raspberry Pi SD image).
+Use an Ubuntu 26.04 build host with Rust including the
+`aarch64-unknown-linux-gnu` target, gcc-aarch64-linux-gnu, curl, dpkg,
+e2fsprogs, Python 3, qemu-system-arm and qemu-efi-aarch64. Run as an
+ordinary user from the checkout root:
+
+    mkdir -p work
+    bash ci/arm64/build
+    bash ci/arm64/check work/uefi-arm64.RUNID/out/tempori-x-0.1-arm64.iso
+
+Replace RUNID with the suffix printed by the build. SHA256SUMS and
+boot.txt accompany the ISO. Set AAVMF_DIR if firmware is not under
+/usr/share/AAVMF. The test uses an emulated UEFI CD drive, selects the
+PL011 serial entry and checks the live environment without a target disk.
+No legacy BIOS or Secure Boot support is assumed.
+
+The disposable builder VM boots the pinned Tempori RT kernel. The ISO and
+installed ARM64 system default to Ubuntu linux-image-generic because the
+current board-oriented RT kernel lacks NVMe and framebuffer console support.
+This is not an RT kernel release. Network access is required during
+installation for the kernel and VTI. Use the normal console menu entry
+with a display, or PL011 for ttyAMA0. Board-specific firmware and DTBs
+are not supplied by this ISO.
