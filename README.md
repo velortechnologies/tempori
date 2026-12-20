@@ -1,5 +1,7 @@
 # Velor Tempori X
 
+<img src="logo.png" width="100" alt="Velor Tempori X" />
+
 Tempori X is a systemd-based real-time Linux distribution for industrial
 controllers and robotics. It combines Ubuntu 26.04 LTS with a PREEMPT_RT
 kernel and tools for dedicating CPU cores to time-critical work.
