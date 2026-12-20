@@ -24,21 +24,42 @@ preempt_mode() {
  /^CONFIG_PREEMPT=y$/ {m="ON"}
  END {print rt?"RT":dyn?"DYNAMIC":m?m:"UNKNOWN"}' "$cfg"
 }
+# Match VTI: count online CPUs in the union of kernel and cpuset isolation.
+cpu_summary() {
+ awk -v online="$(cat /sys/devices/system/cpu/online)" \
+     -v kernel="$(cat /sys/devices/system/cpu/isolated 2>/dev/null || :)" \
+     -v cpuset="$(cat /sys/fs/cgroup/cpuset.cpus.isolated 2>/dev/null || :)" '
+ function expand(list, mask,   n,i,j,parts,r) {
+   n=split(list,parts,",")
+   for(i=1;i<=n;i++) {
+     if(parts[i]=="") continue
+     split(parts[i],r,"-")
+     for(j=r[1]+0;j<=(r[2]==""?r[1]:r[2]);j++) mask[j]=1
+   }
+ }
+ BEGIN {
+   expand(online,all); expand(kernel,iso); expand(cpuset,iso)
+   for(i in all) { total++; if(i in iso) isolated++ }
+   if(!total) exit 1
+   printf "%d (%d shared, %d isolated)", total, total-isolated, isolated
+ }'
+}
+cpu=$(cpu_summary || getconf _NPROCESSORS_ONLN)
 preempt=$(preempt_mode)
 if [ ! -e /run/velor-console-started ] && grep -qw quiet /proc/cmdline; then
  echo "  [2/2] Preparing login console..." >/dev/console
  touch /run/velor-console-started
 fi
 addr=$(ip -4 -o addr show scope global | awk 'NR==1 {split($4,a,"/");print a[1]}')
-awk -v mode="$mode" -v ip="$addr" -v preempt="$preempt" -v cpu="$(nproc)" -v mem="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)" '
+awk -v mode="$mode" -v ip="$addr" -v preempt="$preempt" -v cpu="$cpu" -v mem="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)" '
 BEGIN {
   white="\033[97m"; reset="\033[0m"; gray="\033[90m"; cyan="\033[1;36m"
   green="\033[92m"; amber="\033[93m"
   if(mode=="ascii") white=reset=gray=cyan=green=amber=""
   line[3]=cyan "VELOR  /  TEMPORI X EDITION"
   line[4]=gray (mode=="ascii"?"-------------------------------":"───────────────────────────────")
-  line[6]=gray "Kernel    " white "\\r"
-  line[7]=gray "CPU       " white "\\m  " (mode=="ascii"?"x":"×") " " cpu
+  line[6]=gray "Kernel    " white "\\r (\\m)"
+  line[7]=gray "CPU       " white cpu
   line[8]=gray "Memory    " white mem " MiB"
   line[9]=gray "PREEMPT:  " (preempt=="RT"?green:preempt=="ON"?cyan:preempt=="OFF"?amber:white) preempt
   line[10]=gray "Network   " white (ip?ip:"-")
