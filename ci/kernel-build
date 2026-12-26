@@ -4,7 +4,7 @@ cd /build/x
 cp /inputs/*.deb .
 sha256sum -c sources.sha256
 for f in $(awk '{print $2}' sources.sha256); do dpkg-deb -x "$f" pkgs; done
-cp pkgs/boot/config-7.0.0-48-generic base
+cp pkgs/boot/config-7.0.0-56-generic base
 mkdir linux
 tar -xf pkgs/usr/src/linux-source-7.0.0/linux-source-7.0.0.tar.bz2 --strip-components=1 -C linux
 mkdir -p linux/debian/scripts

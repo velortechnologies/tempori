@@ -3,8 +3,8 @@
 set -euo pipefail
 src=$1
 dest=$2
-rel=7.0.14-48-tempori-rt3
-ver=7.0.14-48+tempori.rt3.1
+rel=7.0.14-56-tempori-rt4
+ver=7.0.14-56+tempori.rt4.1
 mkdir "$dest"
 for pkg in linux-image-$rel linux-headers-$rel linux-tempori; do
  f="$src/${pkg}_${ver}_arm64.deb"

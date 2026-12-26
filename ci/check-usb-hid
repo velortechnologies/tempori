@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Boot a diskless installer and prove an xHCI keyboard delivers key events."""
+import argparse
+import os
+from pathlib import Path
+import select
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+p = argparse.ArgumentParser()
+p.add_argument('arch', choices=('arm64', 'amd64'))
+p.add_argument('iso', type=Path)
+p.add_argument('--release', required=True)
+a = p.parse_args()
+arm = a.arch == 'arm64'
+if arm:
+    fw = Path(os.environ.get('AAVMF_DIR', '/usr/share/AAVMF')) / 'AAVMF'
+    args = ['qemu-system-aarch64', '-machine', 'virt,gic-version=3', '-cpu', 'cortex-a72']
+else:
+    fw = Path(os.environ.get('OVMF_DIR', '/usr/share/OVMF')) / 'OVMF'
+    args = ['qemu-system-x86_64', '-machine', 'q35']
+    args += ['-accel', 'kvm', '-cpu', 'host'] if os.access('/dev/kvm', os.W_OK) else ['-cpu', 'max']
+suffix = '.fd' if arm else '_4M.fd'
+args += ['-m', '3072', '-smp', '2', '-no-reboot', '-nic', 'none', '-nographic',
+         '-monitor', 'unix:monitor,server=on,wait=off', '-serial', 'stdio',
+         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+         '-device', 'virtio-rng-pci',
+         '-drive', f'if=pflash,format=raw,readonly=on,file={fw}_CODE{suffix}',
+         '-drive', 'if=pflash,format=raw,file=vars.fd',
+         '-device', 'virtio-scsi-pci',
+         '-drive', f'if=none,id=cd,format=raw,media=cdrom,readonly=on,file={a.iso.resolve()}',
+         '-device', 'scsi-cd,drive=cd,bootindex=1']
+# The serial console starts the probe; the key must arrive through USB evdev.
+probe = r"""echo KERNEL_"$(uname -r)"_RT_"$(cat /sys/kernel/realtime)"
+for e in /sys/class/input/event*; do
+[ "$(cat "$e/device/id/bustype")" = 0003 ] || continue
+cat "$e/device/name"; echo HID_"READY"
+timeout 10 dd if=/dev/input/${e##*/} bs=24 count=6 2>/dev/null | od -An -tx1
+echo HID_"END"; break; done; echo PROBE_"DONE"
+"""
+with tempfile.TemporaryDirectory() as d:
+    shutil.copyfile(f'{fw}_VARS{suffix}', d+'/vars.fd')
+    with subprocess.Popen(args, cwd=d, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as vm:
+        try:
+            end = time.monotonic()+150
+            buf = b''
+            phase = 0
+            while time.monotonic() < end:
+                if not select.select([vm.stdout], [], [], 1)[0]:
+                    continue
+                chunk = os.read(vm.stdout.fileno(), 8192)
+                if not chunk:
+                    break
+                buf = (buf+chunk)[-32768:]
+                if os.environ.get("HID_BOOT_LOG"):
+                    with open(os.environ["HID_BOOT_LOG"], "ab") as log:
+                        log.write(chunk)
+                if phase == 0 and (b'PL011' if arm else b'Serial console') in buf:
+                    time.sleep(.25)
+                    vm.stdin.write(b'\x1b[B\r')
+                    vm.stdin.flush()
+                    phase = 1
+                if phase == 1 and b'exit to power off' in buf:
+                    time.sleep(1)
+                    vm.stdin.write(probe.encode())
+                    vm.stdin.flush()
+                    phase = 2
+                if phase == 2 and b'HID_READY' in buf:
+                    time.sleep(.6)
+                    with socket.socket(socket.AF_UNIX) as mon:
+                        mon.connect(d+'/monitor')
+                        mon.sendall(b'sendkey a 100\n')
+                        time.sleep(.45)
+                    phase = 3
+                if phase >= 2 and b'PROBE_DONE' in buf:
+                    break
+            result = buf.split(b'HID_READY')[-1].split(b'HID_END')[0]
+            print(buf[-1100:].decode(errors='replace'))
+            if (f'KERNEL_{a.release}_RT_1'.encode() not in buf or phase != 3 or b'PROBE_DONE' not in buf
+                    or not all(b'01001e00'+v+b'000000' in b''.join(result.split()) for v in (b'01',b'00'))):
+                raise SystemExit('USB input check failed')
+            print(a.arch, a.release, 'USB KEY_A down/up OK')
+        finally:
+            if vm.poll() is None:
+                vm.terminate()

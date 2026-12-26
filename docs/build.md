@@ -119,7 +119,7 @@ PL011 serial entry and checks the live environment without a target disk.
 No legacy BIOS or Secure Boot support is assumed.
 
 The disposable build VM uses a pinned bootstrap kernel. Both media jobs
-require a trusted RT3 kernel package directory (`ARM64_DEBS`, default
+require a trusted RT4 kernel package directory (`ARM64_DEBS`, default
 `/work/tempori-arm64-debs`) containing matching image, headers and
 linux-tempori packages. The ISO and Pi 4 card boot PREEMPT_RT and include
 these packages for installation. VTI and dependencies still need network
@@ -132,3 +132,17 @@ On ARM64 UEFI, the installer and installed GRUB entry use `efi=runtime`
 for firmware-backed clocks on machines without a separate RTC. Firmware
 calls can affect worst-case RT latency. Before disabling runtime services,
 verify that another clock source provides valid wall time at boot.
+
+### USB keyboard regression check
+
+Before release, run these checks on the final UEFI images with Python 3,
+QEMU (x86 and ARM system emulators), OVMF (4M) and AAVMF installed:
+
+    python3 ci/check-usb-hid amd64 /path/to/amd64.iso --release 7.0.14-56-tempori-rt4
+    python3 ci/check-usb-hid arm64 /path/to/arm64.iso --release 7.0.14-56-tempori-rt4
+
+Override OVMF_DIR or AAVMF_DIR for nonstandard firmware locations.
+The VM has no target disk or network. The serial console starts a probe
+that checks the running kernel release and realtime flag, then reads
+KEY_A press and release events from a USB keyboard on an xHCI controller.
+A working serial or PS/2 console alone is not a pass.

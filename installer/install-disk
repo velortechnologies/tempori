@@ -26,8 +26,8 @@ if [ "$generic" = no ]; then
  case "$(uname -m)" in
   aarch64)
    rt=/usr/local/share/tempori-rt
-   rel=7.0.14-48-tempori-rt3
-   suffix=7.0.14-48+tempori.rt3.1_arm64.deb
+   rel=7.0.14-56-tempori-rt4
+   suffix=7.0.14-56+tempori.rt4.1_arm64.deb
    set -- "$rt/linux-tempori_$suffix" "$rt/linux-image-${rel}_$suffix" "$rt/linux-headers-${rel}_$suffix" "$@" ;;
   x86_64) set -- linux-tempori "$@" ;;
   *) exit 1 ;;
@@ -126,7 +126,7 @@ test -x usr/bin/vti
 if [ "$generic" = no ]; then
  test -s boot/vmlinuz-*-tempori-rt*
  if [ "$(uname -m)" = aarch64 ]; then
-  rel=7.0.14-48-tempori-rt3
+  rel=7.0.14-56-tempori-rt4
   grep -qx CONFIG_PREEMPT_RT=y "boot/config-$rel"
   test -s "boot/initrd.img-$rel" || chroot . update-initramfs -c -k "$rel"
  fi

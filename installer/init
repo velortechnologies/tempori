@@ -23,14 +23,27 @@ if grep -qw tempori.media /proc/cmdline; then
 fi
 ip link set lo up
 touch /etc/resolv.conf
+# Physical NICs can take several seconds to negotiate after link-up.
+# Bound the wait once for all ports, not once per disconnected port.
+ports=
 for n in /sys/class/net/*; do
  i=${n##*/}
  [ "$i" != lo ] || continue
- ip link set "$i" up
- if [ "$(cat "$n/carrier" 2>/dev/null)" = 1 ]; then
-  udhcpc -n -q -t 3 -T 2 -i "$i" -s /dhcp || :
- fi
+ ip link set "$i" up && ports="$ports $i"
 done
+if [ -n "$ports" ]; then
+ for delay in 1 2 3 4 5; do
+  for i in $ports; do
+   [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" = 1 ] && break 2
+  done
+  sleep 1
+ done
+ for i in $ports; do
+  if [ "$(cat "/sys/class/net/$i/carrier" 2>/dev/null)" = 1 ]; then
+   udhcpc -n -q -t 3 -T 2 -i "$i" -s /dhcp || :
+  fi
+ done
+fi
 echo 'Velor Tempori X Edition / BusyBox | tempori-install | tempori-rescue | exit to power off'
 set -f
 for opt in $(cat /proc/cmdline); do

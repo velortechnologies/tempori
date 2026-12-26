@@ -44,13 +44,16 @@ trap 'rm -rf -- "$stage"' EXIT
 deb=work/boot-kernel.deb
 test -s "$deb"
 test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
+test "$(dpkg-deb -f "$deb" Package)" = linux-image-7.0.14-56-tempori-rt4
 pkg=$(dpkg-deb -f "$deb" Package)
 rel=${pkg#linux-image-}
 dpkg-deb -x "$deb" "$stage"
-extra=()
+extra=(xhci_pci usbhid hid_generic evdev usb_storage uas)
 if [[ $arch == arm64 ]]; then
  grep -qx CONFIG_PREEMPT_RT=y "$stage/boot/config-$rel"
- extra=(virtio_pci virtio_mmio xhci_pci xhci_plat_hcd usbhid hid_generic usb_storage uas)
+ extra+=(virtio_pci virtio_mmio xhci_plat_hcd)
+else
+ extra+=(ehci_pci ohci_pci uhci_hcd)
 fi
 ln -s usr/lib "$stage/lib"
 depmod -b "$stage" "$rel"
