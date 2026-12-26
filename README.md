@@ -31,6 +31,7 @@ they are hardware-specific results, not timing guarantees.
 ## Download Tempori X 0.1
 
 - [amd64 ISO](https://pub.velor.is/tempori/x/0.1/tempori-x-0.1-amd64.iso) · BIOS and UEFI · [Checksums](https://pub.velor.is/tempori/x/0.1/SHA256SUMS) · [Signature](https://pub.velor.is/tempori/x/0.1/SHA256SUMS.sig) · [Secure Boot](docs/secure-boot.md)
+- [ARM64 UEFI ISO build](docs/build.md#arm64-uefi-netinstallrescue-iso) · PREEMPT_RT · experimental
 - [Raspberry Pi 4 image](https://pub.velor.is/tempori/x/0.1/arm64/tempori-x-0.1-arm64-pi4.img.zst) · ARM64 preview · [Setup](ci/pi/README.md) · [Checksums](https://pub.velor.is/tempori/x/0.1/arm64/SHA256SUMS) · [Signature](https://pub.velor.is/tempori/x/0.1/arm64/SHA256SUMS.sig)
 
 Netinstall needs Internet access. The amd64 ISO also includes an offline

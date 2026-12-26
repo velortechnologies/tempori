@@ -22,7 +22,17 @@ generic=no
 for package in "$@"; do
  case "$package" in linux-generic|linux-image-generic) generic=yes;; esac
 done
-if [ "$generic" = no ]; then set -- linux-tempori "$@"; fi
+if [ "$generic" = no ]; then
+ case "$(uname -m)" in
+  aarch64)
+   rt=/usr/local/share/tempori-rt
+   rel=7.0.14-48-tempori-rt3
+   suffix=7.0.14-48+tempori.rt3.1_arm64.deb
+   set -- "$rt/linux-tempori_$suffix" "$rt/linux-image-${rel}_$suffix" "$rt/linux-headers-${rel}_$suffix" "$@" ;;
+  x86_64) set -- linux-tempori "$@" ;;
+  *) exit 1 ;;
+ esac
+fi
 set -- velor-vti "$@"
 step 0 'Fetching kernel and VTI from APT before disk changes'
 stage=/run/apt-stage
@@ -96,12 +106,30 @@ cleanup_stage
 stage=
 printf '#!/bin/sh\nexit 101\n' >usr/sbin/policy-rc.d
 chmod 755 usr/sbin/policy-rc.d
-chroot . apt-get -y --no-remove --no-download --no-install-recommends install "$@"
+if [ "$(uname -m)" = aarch64 ] && [ "$generic" = no ]; then
+ # APT needs its local acquisition methods for explicit deb paths even
+ # when every remote dependency has already been cached before partitioning.
+ methods=$(mktemp -d /run/apt-local.XXXXXX)
+ for method in file copy store; do
+  ln -s "/usr/lib/apt/methods/$method" "$methods/$method"
+ done
+ chmod 755 "$methods"
+ chroot . apt-get -o "Dir::Bin::Methods=$methods" -y --no-remove --no-install-recommends install "$@"
+ rm "$methods/file" "$methods/copy" "$methods/store"
+ rmdir "$methods"
+else
+ chroot . apt-get -y --no-remove --no-download --no-install-recommends install "$@"
+fi
 rm usr/sbin/policy-rc.d
 chroot . apt-get clean
 test -x usr/bin/vti
 if [ "$generic" = no ]; then
  test -s boot/vmlinuz-*-tempori-rt*
+ if [ "$(uname -m)" = aarch64 ]; then
+  rel=7.0.14-48-tempori-rt3
+  grep -qx CONFIG_PREEMPT_RT=y "boot/config-$rel"
+  test -s "boot/initrd.img-$rel" || chroot . update-initramfs -c -k "$rel"
+ fi
  test -s boot/initrd.img-*-tempori-rt*
  chroot . /bin/sh -ec 'test -s /lib/modules/*-tempori-rt*/build/Makefile'
 fi
@@ -116,16 +144,30 @@ if [ "$generic" = yes ]; then
 fi
 sh /tempori-defaults "$target"
 ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf
-step 5 'Installing BIOS bootloader'
-chroot . grub-install --target=i386-pc "$disk"
+case "$(uname -m)" in
+aarch64)
+ efi=arm64-efi
+ # ACPI machines may expose the RTC only via EFI runtime services.
+ console='console=tty0 efi=runtime'
+ case " $(cat /proc/cmdline) " in *" console=ttyAMA0"*) console="$console console=ttyAMA0,115200";; esac
+ terminal=console
+ ;;
+x86_64)
+ efi=x86_64-efi
+ console='console=tty0 console=ttyS0,115200'
+ terminal='console serial'
+ step 5 'Installing BIOS bootloader'
+chroot . grub-install --target=i386-pc "$disk" ;;
+*) exit 1 ;;
+esac
 step 6 'Installing UEFI bootloader'
-chroot . grub-install --target=x86_64-efi --efi-directory=/boot/efi --no-nvram --removable
+chroot . grub-install --target="$efi" --efi-directory=/boot/efi --no-nvram --removable
 cat >etc/default/grub <<GRUB
 GRUB_TIMEOUT=1
 GRUB_DISTRIBUTOR=Tempori
-GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200"
+GRUB_CMDLINE_LINUX="$console"
 GRUB_DISABLE_OS_PROBER=true
-GRUB_TERMINAL="console serial"
+GRUB_TERMINAL="$terminal"
 GRUB_SERIAL_COMMAND="serial --speed=115200"
 GRUB
 step 7 'Writing boot menu and syncing'

@@ -72,6 +72,8 @@ rel='$rel'
 phase='$phase'
 EOF
  cat >>"$img/DEBIAN/$phase" <<'EOF'
+# UEFI installs ship initramfs-tools; bare Pi images boot without it.
+if [ -x /usr/sbin/update-initramfs ]; then export INITRD=Yes; fi
 if [ "$phase:$1" = prerm:remove ] && [ "$(uname -r)" = "$rel" ]; then
  echo "Boot another kernel before removing $rel" >&2
  exit 1

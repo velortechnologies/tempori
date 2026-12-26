@@ -1,0 +1,20 @@
+git:
+  url: __REPOSITORY_URL__
+  branch: main
+secret: null
+commands:
+  build: |
+    set -eu
+    mkdir -p work
+    log=$(mktemp work/arm64-build.XXXXXXXX)
+    bash ci/arm64/build >"$log" 2>&1 || { cat "$log"; exit 1; }
+    cat "$log"
+    dir=$(sed -n 's/^Run directory: //p' "$log")
+    bash ci/arm64/check "$dir/out/tempori-x-0.1-arm64.iso"
+  test: null
+  release: null
+on:
+  success: null
+  fail: null
+timeout: 14400
+enabled: true

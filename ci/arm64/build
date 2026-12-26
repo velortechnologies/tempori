@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+rt=$(realpath "${ARM64_DEBS:-/work/tempori-arm64-debs}")
+dir=$(mktemp -d "$PWD/work/uefi-arm64.XXXXXXXX")
+echo "Run directory: $dir"
+mkdir -p "$dir"/{root,out}
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+cargo build --manifest-path installer/Cargo.toml --release --locked --target aarch64-unknown-linux-gnu
+cd "$dir"
+base_url=https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ubuntu-base-26.04.1-base-arm64.tar.gz
+rel=7.0.14-48-tempori-rt2
+kernel_url="https://apt.velor.is/pool/main/l/linux-image-$rel/linux-image-${rel}_7.0.14-48+tempori.rt2.1_arm64.deb"
+fetch() {
+ if [[ -n ${ARM_INPUTS:-} && -f $ARM_INPUTS/$1 ]]; then cp "$ARM_INPUTS/$1" "$1"
+ else curl -fsSL --retry 3 "$2" -o "$1"; fi
+ echo "$3  $1" | sha256sum -c -
+}
+fetch base.tgz "$base_url" 5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd
+fetch kernel.deb "$kernel_url" efaa0b7601ba6f775fea449324b18853344946278b8b2e778702af33abaed549
+fetch busy.deb https://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/busybox-static_1.37.0-7ubuntu1_arm64.deb fcf50794faf920455895d7ef103d1c54b9ebf7f18d2e52982dbf3903b7769592
+tar xzf base.tgz -C root --exclude='dev/*' --no-same-owner --same-permissions
+umask 022
+mkdir -p root/{dev,proc,sys,run} root/tmp/build/{installer/target/release,work,x/pkgs}
+d=root/tmp/build
+cp -r ../../{branding,ci,pack,make-base} "$d/"
+cp ../../installer/{init,dhcp,install-disk,rescue-dhcp,rescue-packages,tempori-rescue} "$d/installer/"
+cp ../../installer/target/aarch64-unknown-linux-gnu/release/tempori-install "$d/installer/target/release/"
+bash ../../ci/arm64/stage-rt "$rt" "$d/work/rt"
+dpkg-deb -x busy.deb "$d/x/pkgs"
+dpkg-deb -x kernel.deb kernel
+cp kernel/boot/vmlinuz-* Image
+mkfs.ext4 -q -F -d root root.raw 7G
+truncate -s 2048M export.raw
+timeout 5400 qemu-system-aarch64 -M virt -cpu max -smp 4 -m 4096 -nographic -no-reboot -kernel Image -drive file=root.raw,if=virtio,format=raw -drive file=export.raw,if=virtio,format=raw -netdev user,id=n -device virtio-net-device,netdev=n -append 'console=ttyAMA0 root=/dev/vda rw init=/tmp/build/ci/arm64/prepare panic=1' </dev/null >build.log 2>&1 || { tail -20 build.log; exit 1; }
+grep -q '^TX_ISO_OK' build.log || { tail -20 build.log; exit 1; }
+tar -xf export.raw -C out ./tempori-x-0.1-arm64.iso ./boot.txt
+cd out
+sha256sum *.iso >SHA256SUMS
+cat SHA256SUMS

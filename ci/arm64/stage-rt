@@ -1,0 +1,15 @@
+#!/bin/bash
+# Stage a matching set of three packages from a trusted kernel build.
+set -euo pipefail
+src=$1
+dest=$2
+rel=7.0.14-48-tempori-rt3
+ver=7.0.14-48+tempori.rt3.1
+mkdir "$dest"
+for pkg in linux-image-$rel linux-headers-$rel linux-tempori; do
+ f="$src/${pkg}_${ver}_arm64.deb"
+ test "$(dpkg-deb -f "$f" Package)" = "$pkg"
+ test "$(dpkg-deb -f "$f" Architecture)" = arm64
+ test "$(dpkg-deb -f "$f" Version)" = "$ver"
+ install -m644 "$f" "$dest/"
+done
